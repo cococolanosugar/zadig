@@ -414,6 +414,21 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
   };
 
   const applyRepoAndDeployToStages = (stages: WorkflowStage[]): WorkflowStage[] => {
+    let hasActiveBuildJob = false;
+
+    // 第一遍扫描确定构建阶段是否有待执行的构建服务
+    (stages || []).forEach((stage) => {
+      (stage.jobs || []).forEach((job) => {
+        if (job.type === 'zadig-build') {
+          const spec = (job.spec || {}) as Record<string, unknown>;
+          const builds = (spec.service_and_builds || spec.default_service_and_builds || []) as ServiceAndBuildItem[];
+          if (builds.length > 0 && spec.docker_registry_id) {
+            hasActiveBuildJob = true;
+          }
+        }
+      });
+    });
+
     return (stages || []).map((stage) => ({
       ...stage,
       jobs: (stage.jobs || []).map((job) => {
@@ -461,6 +476,8 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
             return { ...svc, repos };
           });
           spec.service_and_builds = builds;
+          const shouldSkip = builds.length === 0 || !spec.docker_registry_id;
+          return { ...job, skipped: shouldSkip, spec };
         }
 
         if (DEPLOY_JOB_TYPES.has(String(job.type))) {
@@ -475,13 +492,27 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
               spec.env = edit.env;
               spec.env_name = edit.env;
             }
-            if (Array.isArray(spec.services) && edit.selectedServices.length > 0) {
+
+            // 从匹配的环境选项中读取完整服务结构注入 spec.services
+            const matchedEnv = edit.envOptions.find((o) => o.env === edit.env);
+            if (matchedEnv && Array.isArray(matchedEnv.services) && edit.selectedServices.length > 0) {
+              spec.services = matchedEnv.services.filter((s) => {
+                const name = typeof s === 'string' ? s : String((s as Record<string, unknown>).service_name || (s as Record<string, unknown>).name || '');
+                return edit.selectedServices.includes(name);
+              });
+            } else if (Array.isArray(spec.services) && edit.selectedServices.length > 0) {
               const original = spec.services as Array<Record<string, unknown> | string>;
               spec.services = original.filter((s) => {
-                const name = typeof s === 'string' ? s : String(s.service_name || s.name || '');
+                const name = typeof s === 'string' ? s : String((s as Record<string, unknown>).service_name || (s as Record<string, unknown>).name || '');
                 return edit.selectedServices.includes(name);
               });
             }
+
+            // 若前序构建 job 无有效服务模块，部署模式自动适配为 runtime
+            if (!hasActiveBuildJob && spec.source === 'fromjob') {
+              spec.source = 'runtime';
+            }
+
             if (Array.isArray(spec.service_and_images) && edit.selectedServices.length > 0) {
               const original = spec.service_and_images as Array<Record<string, unknown>>;
               spec.service_and_images = original.filter((s) =>

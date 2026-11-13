@@ -601,7 +601,7 @@ export const PipelineExecutionPage: React.FC = () => {
             )}
           </Space>
         ),
-        description: (
+        content: (
           <div style={{ marginTop: 4 }}>
             {stage.jobs.map((j) => {
               const isDebug = j.status === 'debug_before' || j.status === 'debug_after';

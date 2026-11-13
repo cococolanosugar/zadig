@@ -232,17 +232,17 @@ export const EnvironmentWizardPage: React.FC = () => {
   const stepItems = [
     {
       title: '基本配置与集群',
-      description: '指定环境名、Kubernetes 集群与命名空间',
+      content: '指定环境名、Kubernetes 集群与命名空间',
       icon: <ClusterOutlined />,
     },
     {
       title: '服务实例编排',
-      description: '选择部署进该环境的声明式微服务',
+      content: '选择部署进该环境的声明式微服务',
       icon: <CloudServerOutlined />,
     },
     {
       title: '确认并创建',
-      description: '核对资源清单并触发初始化流水线',
+      content: '核对资源清单并触发初始化流水线',
       icon: <CheckCircleOutlined />,
     },
   ];

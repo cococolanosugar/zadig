@@ -10,6 +10,8 @@ import {
   Alert,
   Select,
   Modal,
+  Drawer,
+  Descriptions,
   Form,
   Input,
   Row,
@@ -61,6 +63,13 @@ export const PlutusDeliveryPage: React.FC = () => {
   const [createGroupVisible, setCreateGroupVisible] = useState<boolean>(false);
   const [pushModalVisible, setPushModalVisible] = useState<boolean>(false);
   const [selectedVersion, setSelectedVersion] = useState<PlutusVersion | null>(null);
+
+  // 客户控制台 Drawer
+  const [consoleDrawerVisible, setConsoleDrawerVisible] = useState<boolean>(false);
+  const [currentCustomer, setCurrentCustomer] = useState<PlutusCustomer | null>(null);
+  const [customerWorkloads, setCustomerWorkloads] = useState<unknown[]>([]);
+  const [customerPods, setCustomerPods] = useState<unknown[]>([]);
+  const [consoleLoading, setConsoleLoading] = useState<boolean>(false);
 
   const [customerForm] = Form.useForm();
   const [groupForm] = Form.useForm();
@@ -135,18 +144,49 @@ export const PlutusDeliveryPage: React.FC = () => {
     }
   };
 
+  const handleOpenDistributeForGroup = (group: PlutusCustomerGroup) => {
+    pushForm.setFieldsValue({
+      group_name: group.group_name,
+      deploy_type: 'byRenderSet',
+    });
+    if (versions.length > 0 && !selectedVersion) {
+      setSelectedVersion(versions[0]);
+    }
+    setPushModalVisible(true);
+  };
+
+  const handleOpenCustomerConsole = async (customer: PlutusCustomer) => {
+    setCurrentCustomer(customer);
+    setConsoleDrawerVisible(true);
+    setConsoleLoading(true);
+    try {
+      const [wList, pList] = await Promise.all([
+        plutusApi.listCustomerWorkloads(currentProjectName, customer.customer_name).catch(() => []),
+        plutusApi.listCustomerPods(currentProjectName, customer.customer_name).catch(() => []),
+      ]);
+      setCustomerWorkloads(wList);
+      setCustomerPods(pList);
+    } finally {
+      setConsoleLoading(false);
+    }
+  };
+
   // 触发版本下发
   const handlePushVersion = async () => {
     try {
       const values = await pushForm.validateFields();
+      const versionId = values.version_id || selectedVersion?.version_id;
+      const versionName =
+        versions.find((v) => v.version_id === versionId)?.version_name || selectedVersion?.version_name;
       await plutusApi.pushVersion({
         ...values,
         productName: currentProjectName,
-        versionName: selectedVersion?.version_name,
-        versionID: selectedVersion?.version_id,
+        versionName,
+        versionID: versionId,
       });
       feedback.message.success('版本下发任务已发起');
       setPushModalVisible(false);
+      setSelectedVersion(null);
       pushForm.resetFields();
       loadData();
     } catch (err: unknown) {
@@ -206,9 +246,7 @@ export const PlutusDeliveryPage: React.FC = () => {
           <Button
             type="link"
             size="small"
-            onClick={() => {
-              feedback.message.info(`正在连接客户控制台: ${r.customer_name}`);
-            }}
+            onClick={() => handleOpenCustomerConsole(r)}
           >
             控制台
           </Button>
@@ -436,7 +474,11 @@ export const PlutusDeliveryPage: React.FC = () => {
                             <Text type="secondary" style={{ fontSize: 12 }}>
                               包含客户: {(g.customers || []).slice(0, 3).join(', ') || '暂无客户'}
                             </Text>
-                            <Button size="small" type="link">
+                            <Button
+                              size="small"
+                              type="link"
+                              onClick={() => handleOpenDistributeForGroup(g)}
+                            >
                               配置分发
                             </Button>
                           </div>
@@ -471,7 +513,7 @@ export const PlutusDeliveryPage: React.FC = () => {
                   <Table
                     columns={customerColumns}
                     dataSource={customers}
-                    rowKey={(r) => r.customer_name || String(Math.random())}
+                    rowKey={(r) => r.customer_name || 'cust'}
                     loading={loading}
                     pagination={{ pageSize: 10 }}
                   />
@@ -489,7 +531,7 @@ export const PlutusDeliveryPage: React.FC = () => {
                 <Table
                   columns={versionColumns}
                   dataSource={versions}
-                  rowKey={(r) => r.version_id || r.version_name || String(Math.random())}
+                  rowKey={(r) => r.version_id || r.version_name || 'ver'}
                   loading={loading}
                   pagination={{ pageSize: 10 }}
                 />
@@ -506,7 +548,7 @@ export const PlutusDeliveryPage: React.FC = () => {
                 <Table
                   columns={logColumns}
                   dataSource={logs}
-                  rowKey={(r) => r.id || String(Math.random())}
+                  rowKey={(r) => r.id || `${r.customer_name || 'c'}_${r.time || 't'}`}
                   loading={loading}
                   pagination={{ pageSize: 15 }}
                 />
@@ -566,15 +608,33 @@ export const PlutusDeliveryPage: React.FC = () => {
 
       {/* 下发版本 Modal */}
       <Modal
-        title={`下发版本 [${selectedVersion?.version_name || ''}]`}
+        title={selectedVersion ? `下发版本 [${selectedVersion.version_name}]` : '批量配置下发到客户组'}
         open={pushModalVisible}
         onOk={handlePushVersion}
-        onCancel={() => setPushModalVisible(false)}
+        onCancel={() => {
+          setPushModalVisible(false);
+          setSelectedVersion(null);
+        }}
         destroyOnHidden
       >
         <Form form={pushForm} layout="vertical">
           <Form.Item name="group_name" label="目标客户分组" rules={[{ required: true, message: '请选择下发分组' }]}>
             <Select placeholder="选择下发分组" options={groups.map((g) => ({ label: g.group_name, value: g.group_name }))} />
+          </Form.Item>
+          <Form.Item
+            name="version_id"
+            label="下发版本"
+            initialValue={selectedVersion?.version_id}
+            rules={[{ required: true, message: '请选择下发版本' }]}
+          >
+            <Select
+              placeholder="选择待下发的交付版本"
+              options={versions.map((v) => ({ label: `${v.version_name} (${v.version_id})`, value: v.version_id }))}
+              onChange={(val) => {
+                const found = versions.find((v) => v.version_id === val);
+                if (found) setSelectedVersion(found);
+              }}
+            />
           </Form.Item>
           <Form.Item name="deploy_type" label="部署模式" initialValue="byRenderSet">
             <Select
@@ -586,6 +646,79 @@ export const PlutusDeliveryPage: React.FC = () => {
           </Form.Item>
         </Form>
       </Modal>
+
+      {/* 客户控制台 Drawer */}
+      <Drawer
+        title={
+          <Space>
+            <CloudServerOutlined style={{ color: '#0066ff' }} />
+            <span>客户控制台: {currentCustomer?.customer_name}</span>
+          </Space>
+        }
+        open={consoleDrawerVisible}
+        onClose={() => setConsoleDrawerVisible(false)}
+        size={720}
+        destroyOnHidden
+      >
+        {currentCustomer && (
+          <Space orientation="vertical" style={{ width: '100%' }} size={16}>
+            <Descriptions bordered size="small" column={2}>
+              <Descriptions.Item label="客户标识">{currentCustomer.customer_name}</Descriptions.Item>
+              <Descriptions.Item label="所属项目">{currentProjectName}</Descriptions.Item>
+              <Descriptions.Item label="当前状态">
+                <Tag color={currentCustomer.status === 'running' || currentCustomer.status === 'healthy' ? 'success' : 'processing'}>
+                  {String(currentCustomer.status || '在线')}
+                </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="描述说明">{currentCustomer.description || '-'}</Descriptions.Item>
+            </Descriptions>
+
+            <Tabs
+              defaultActiveKey="workloads"
+              items={[
+                {
+                  key: 'workloads',
+                  label: `工作负载 (${customerWorkloads.length})`,
+                  children: (
+                    <Table
+                      size="small"
+                      dataSource={customerWorkloads as Record<string, unknown>[]}
+                      loading={consoleLoading}
+                      rowKey={(r) => String(r.name || r.workload_name || 'wl')}
+                      pagination={false}
+                      columns={[
+                        { title: '负载名称', dataIndex: 'name', key: 'name', render: (v, r) => String(v || r.workload_name || '-') },
+                        { title: '类型', dataIndex: 'type', key: 'type', render: (v) => <Tag>{String(v || 'Deployment')}</Tag> },
+                        { title: '镜像版本', dataIndex: 'images', key: 'images', ellipsis: true, render: (v) => <Text code style={{ fontSize: 11 }}>{Array.isArray(v) ? v.join(', ') : String(v || '-')}</Text> },
+                      ]}
+                      locale={{ emptyText: '当前客户环境暂未同步到工作负载' }}
+                    />
+                  ),
+                },
+                {
+                  key: 'pods',
+                  label: `Pod 实例 (${customerPods.length})`,
+                  children: (
+                    <Table
+                      size="small"
+                      dataSource={customerPods as Record<string, unknown>[]}
+                      loading={consoleLoading}
+                      rowKey={(r) => String(r.name || r.pod_name || 'pod')}
+                      pagination={false}
+                      columns={[
+                        { title: 'Pod 名称', dataIndex: 'name', key: 'name', render: (v, r) => String(v || r.pod_name || '-') },
+                        { title: '状态', dataIndex: 'status', key: 'status', render: (v) => <Tag color={v === 'Running' ? 'success' : 'default'}>{String(v || 'Running')}</Tag> },
+                        { title: '重启次数', dataIndex: 'restart_count', key: 'restart_count', render: (v) => String(v ?? 0) },
+                      ]}
+                      locale={{ emptyText: '当前客户环境暂无 Pod 运行实例' }}
+                    />
+                  ),
+                },
+              ]}
+            />
+          </Space>
+        )}
+      </Drawer>
     </div>
   );
 };

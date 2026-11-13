@@ -79,22 +79,22 @@ export const ProjectWizardPage: React.FC = () => {
   const stepItems = [
     {
       title: '项目配置',
-      description: '基本信息与架构类型',
+      content: '基本信息与架构类型',
       icon: <ProjectOutlined />,
     },
     {
       title: '服务配置',
-      description: '声明式容器微服务',
+      content: '声明式容器微服务',
       icon: <CloudServerOutlined />,
     },
     {
       title: '环境设置',
-      description: '集群与多环境绑定',
+      content: '集群与多环境绑定',
       icon: <ClusterOutlined />,
     },
     {
       title: '工作流配置',
-      description: 'CI/CD 交付流水线',
+      content: 'CI/CD 交付流水线',
       icon: <BranchesOutlined />,
     },
   ];

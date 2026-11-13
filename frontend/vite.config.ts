@@ -11,18 +11,19 @@ export default defineConfig({
     },
   },
   server: {
+    host: '127.0.0.1',
     port: 5174,
     proxy: {
       '/api': {
-        target: 'http://192.168.31.174',
+        target: 'http://127.0.0.1:80',
         changeOrigin: true,
       },
       '/dex': {
-        target: 'http://192.168.31.174',
+        target: 'http://127.0.0.1:80',
         changeOrigin: true,
       },
       '/ws': {
-        target: 'ws://192.168.31.174',
+        target: 'ws://127.0.0.1:80',
         ws: true,
       },
     },

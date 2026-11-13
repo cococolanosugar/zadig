@@ -467,7 +467,7 @@ export const SAEChangeOrderDrawer: React.FC<SAEChangeOrderDrawerProps> = ({
       ) : (
         <Table
           dataSource={orders}
-          rowKey={(r) => r.change_order_id || String(Math.random())}
+          rowKey={(r) => r.change_order_id || `${r.create_time || 'co'}`}
           loading={loading}
           columns={columns}
           pagination={{ pageSize: 10, showSizeChanger: false }}
@@ -552,7 +552,7 @@ export const SAEChangeOrderDrawer: React.FC<SAEChangeOrderDrawerProps> = ({
                   const isRunning = statusNum === 1;
                   return {
                     title: p.pipeline_name || `批次 ${idx + 1}`,
-                    description: isDone ? '执行完成' : isFail ? '失败' : isRunning ? '执行中' : '等待确认',
+                    content: isDone ? '执行完成' : isFail ? '失败' : isRunning ? '执行中' : '等待确认',
                     status: isDone ? 'finish' : isFail ? 'error' : isRunning ? 'process' : 'wait',
                   };
                 })}
@@ -573,7 +573,7 @@ export const SAEChangeOrderDrawer: React.FC<SAEChangeOrderDrawerProps> = ({
               <Table
                 size="small"
                 pagination={false}
-                rowKey={(r) => r.instance_id || String(Math.random())}
+                rowKey={(r) => r.instance_id || `${r.ip || 'inst'}`}
                 dataSource={activePipeline.instances || []}
                 locale={{ emptyText: '该批次暂无实例数据' }}
                 columns={[

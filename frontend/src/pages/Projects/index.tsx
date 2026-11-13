@@ -569,7 +569,11 @@ export const ProjectsPage: React.FC = () => {
                       <td style={{ padding: '16px 20px' }}>
                         <Space orientation="horizontal">
                           <DeploymentUnitOutlined style={{ color: '#0066ff' }} />
-                          <Button type="link" style={{ padding: 0, fontWeight: 600 }}>
+                          <Button
+                            type="link"
+                            style={{ padding: 0, fontWeight: 600 }}
+                            onClick={() => handleEnterProject(record)}
+                          >
                             {name}
                           </Button>
                         </Space>

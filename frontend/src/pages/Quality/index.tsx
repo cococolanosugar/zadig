@@ -200,7 +200,8 @@ export const QualityCenterPage: React.FC = () => {
   const fetchDeployRollbackQuality = useCallback(async () => {
     const end = Math.floor(Date.now() / 1000);
     const start = end - (buildRange === '7d' ? 7 : buildRange === '30d' ? 30 : 90) * 86400;
-    const rangeQ = `startDate=${start}&endDate=${end}`;
+    const projectParam = activeProject ? `&projects=${encodeURIComponent(activeProject)}` : '';
+    const rangeQ = `startDate=${start}&endDate=${end}&type=both${projectParam}`;
     try {
       const [healthRes, topRes, rbRes, mtRes, rbStatRes] = await Promise.allSettled([
         http.get<{ success: number; failure: number }>(
@@ -978,7 +979,7 @@ export const QualityCenterPage: React.FC = () => {
           latestTen.length > 0 ? (
             <Table
               dataSource={latestTen}
-              rowKey={(r, i) => `${r.productName}-${r.createTime}-${i}`}
+              rowKey={(r) => `${r.productName || ''}-${r.name || ''}-${r.createTime || ''}`}
               pagination={false}
               size="small"
               columns={[
@@ -1028,7 +1029,7 @@ export const QualityCenterPage: React.FC = () => {
         ) : topTenDuration.length > 0 ? (
           <Table<BuildTenDurationItem>
             dataSource={topTenDuration}
-            rowKey={(r, i) => `${r.pipelineName}-${r.taskID}-${r.createTime}-${i}`}
+            rowKey={(r) => `${r.pipelineName}-${r.taskID}-${r.createTime}`}
             pagination={false}
             size="small"
             columns={[
@@ -1254,7 +1255,7 @@ export const QualityCenterPage: React.FC = () => {
         {topDeployed.length > 0 || deployMonthly.length > 0 ? (
           <Table
             dataSource={deployMonthly}
-            rowKey={(r, i) => `${r.date}-${i}`}
+            rowKey={(r) => r.date}
             pagination={false}
             size="small"
             columns={[
@@ -1277,7 +1278,7 @@ export const QualityCenterPage: React.FC = () => {
         </div>
         <Table<RollbackStatItem>
           dataSource={rollbackRecords}
-          rowKey={(r, i) => `${r.project_name}-${r.service_name}-${r.rollback_time}-${i}`}
+          rowKey={(r) => `${r.project_name}-${r.service_name}-${r.env_name || ''}-${r.rollback_time}`}
           pagination={{ pageSize: 5, hideOnSinglePage: true }}
           size="small"
           columns={[
@@ -1851,7 +1852,7 @@ export const QualityCenterPage: React.FC = () => {
             </Title>
             <Table
               dataSource={testTasks}
-              rowKey={(r, index) => String(r.task_id || r.id || `${r.test_name || 'test'}-${r.create_time || index}`)}
+              rowKey={(r) => String(r.task_id || r.id || `${r.test_name || 'test'}-${r.create_time || 'row'}`)}
               rowClassName={(record) => (routeTaskId && String(record.task_id ?? record.id) === routeTaskId ? 'ant-table-row-selected' : '')}
               pagination={{ pageSize: 8, hideOnSinglePage: true }}
               size="small"

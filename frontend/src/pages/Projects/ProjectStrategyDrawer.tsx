@@ -114,12 +114,15 @@ export const ProjectStrategyDrawer: React.FC<ProjectStrategyDrawerProps> = ({
     }
   };
 
+  const handleClose = () => {
+    form.resetFields();
+    setRawProduct(null);
+    onClose();
+  };
+
   useEffect(() => {
     if (open && projectName) {
       fetchProjectStrategy();
-    } else {
-      form.resetFields();
-      setRawProduct(null);
     }
   }, [open, projectName]);
 
@@ -152,7 +155,7 @@ export const ProjectStrategyDrawer: React.FC<ProjectStrategyDrawerProps> = ({
 
       await projectApi.updateProjectProduct(projectName, payload);
       message.success('项目策略与交付物配置已更新');
-      onClose();
+      handleClose();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : '保存配置失败，请检查规则格式';
       message.error(msg);
@@ -190,12 +193,12 @@ export const ProjectStrategyDrawer: React.FC<ProjectStrategyDrawerProps> = ({
         </Space>
       }
       open={open}
-      onClose={onClose}
+      onClose={handleClose}
       destroyOnHidden
       size={720}
       extra={
         <Space>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={handleClose}>取消</Button>
           <Button
             type="primary"
             icon={<SaveOutlined />}

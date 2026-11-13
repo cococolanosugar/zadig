@@ -10,6 +10,12 @@ node_modules
 .pnpm-store
 .vite
 
+# Temporary files and artifacts
+.tmp
+tmp
+*.tmp
+
+
 # Production build
 dist
 dist-ssr

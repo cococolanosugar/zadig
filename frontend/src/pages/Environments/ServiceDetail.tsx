@@ -748,7 +748,7 @@ export const ServiceDetailPage: React.FC = () => {
             <Title level={5} style={{ margin: '20px 0 8px' }}>容器</Title>
             <Table
               dataSource={podDetail.containers || []}
-              rowKey={(r) => r.name || String(Math.random())}
+              rowKey={(r) => r.name || `${r.image || 'cm'}`}
               pagination={false}
               size="small"
               columns={[

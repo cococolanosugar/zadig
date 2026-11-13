@@ -278,6 +278,9 @@ export const SystemConfigPage: React.FC = () => {
   const [labelForm] = Form.useForm();
   const [savingLabel, setSavingLabel] = useState(false);
 
+  // Tab load error feedback
+  const [tabErrors, setTabErrors] = useState<Record<string, string>>({});
+
   // LOOP9-A1: 拉取操作审计日志（支持筛选与服务端分页）
   const fetchOperationLogs = useCallback(
     async (overrides?: { page?: number; per_page?: number }) => {
@@ -431,8 +434,9 @@ export const SystemConfigPage: React.FC = () => {
               max_items: cap.retention.max_items ?? 0,
             });
           }
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取缓存配置失败';
+          setTabErrors((prev) => ({ ...prev, clean: msg }));
         } finally {
           setCleanLoading(false);
         }
@@ -450,8 +454,9 @@ export const SystemConfigPage: React.FC = () => {
               improvement_plan: res.improvement_plan ?? true,
             });
           }
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取安全设置失败';
+          setTabErrors((prev) => ({ ...prev, security: msg }));
         }
       } else if (tab === 'serverUrl') {
         try {
@@ -461,15 +466,17 @@ export const SystemConfigPage: React.FC = () => {
               server_url: res.server_url || '',
             });
           }
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取系统服务地址失败';
+          setTabErrors((prev) => ({ ...prev, serverUrl: msg }));
         }
       } else if (tab === 'externalLink') {
         try {
           const res = await systemConfigApi.listExternalLinks();
           setExternalLinks(res);
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取外部系统链接失败';
+          setTabErrors((prev) => ({ ...prev, externalLink: msg }));
         }
       } else if (tab === 'workflowHook') {
         try {
@@ -492,6 +499,8 @@ export const SystemConfigPage: React.FC = () => {
             msg.includes('企业')
           ) {
             setHookLicenseBlocked(true);
+          } else {
+            setTabErrors((prev) => ({ ...prev, workflowHook: msg || '获取全局工作流 Hook 失败' }));
           }
         }
       } else if (tab === 'gitWebhook') {
@@ -499,8 +508,9 @@ export const SystemConfigPage: React.FC = () => {
         try {
           const res = await systemConfigApi.getGitWebhookConfig();
           setGitWebhookConfig(res);
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取 Git Webhook 配置失败';
+          setTabErrors((prev) => ({ ...prev, gitWebhook: msg }));
         } finally {
           setLoadingGitWebhook(false);
         }
@@ -508,24 +518,27 @@ export const SystemConfigPage: React.FC = () => {
         try {
           const res = await systemConfigApi.listKeyVaultItems(undefined, true);
           setKeyVaultGroups(res.groups || []);
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取工作流参数共享变量失败';
+          setTabErrors((prev) => ({ ...prev, workflowParam: msg }));
         }
       } else if (tab === 'navigation') {
         try {
           const res = await systemConfigApi.getSystemNavigation();
           setNavigationConfig(res);
           setNavigationItems(res.items || []);
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取系统导航配置失败';
+          setTabErrors((prev) => ({ ...prev, navigation: msg }));
         }
       } else if (tab === 'labels') {
         setLoadingLabels(true);
         try {
           const res = await http.get<LabelSettingItem[]>('/api/aslan/system/labels', { skipErrorHandler: true });
           setLabels(Array.isArray(res) ? res : []);
-        } catch {
-          // ignore
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : '获取标签管理列表失败';
+          setTabErrors((prev) => ({ ...prev, labels: msg }));
         } finally {
           setLoadingLabels(false);
         }
@@ -1482,6 +1495,24 @@ export const SystemConfigPage: React.FC = () => {
           tabBarStyle={{ marginBottom: 24 }}
         />
 
+        {tabErrors[activeTab] && (
+          <Alert
+            type="warning"
+            showIcon
+            title="加载配置提示"
+            description={tabErrors[activeTab]}
+            closable={{
+              onClose: () =>
+                setTabErrors((prev) => {
+                  const next = { ...prev };
+                  delete next[activeTab];
+                  return next;
+                }),
+            }}
+            style={{ marginBottom: 16 }}
+          />
+        )}
+
         {loading ? (
           <div style={{ textAlign: 'center', padding: '60px 0' }}>
             <Spin size="large" />
@@ -1747,7 +1778,7 @@ export const SystemConfigPage: React.FC = () => {
             >
               <Table
                 dataSource={pluginRepos}
-                rowKey={(r) => r.id || r.repo_name || String(Math.random())}
+                rowKey={(r) => r.id || `${r.repo_owner || ''}/${r.repo_name || 'repo'}`}
                 size="small"
                 columns={[
                   { title: '仓库名称', dataIndex: 'repo_name', key: 'repo_name', render: (n) => <Text strong>{n || '-'}</Text> },
