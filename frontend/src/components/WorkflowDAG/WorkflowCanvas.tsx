@@ -339,6 +339,17 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               { label: 'SQL 变更任务 (sql)', value: 'sql' },
               { label: 'Jenkins 任务 (jenkins)', value: 'jenkins' },
               { label: '插件任务 (plugin)', value: 'plugin' },
+              { label: 'SAE 部署任务 (sae-deploy)', value: 'sae-deploy' },
+              { label: 'MSE 灰度发布 (mse-gray-release)', value: 'mse-gray-release' },
+              { label: 'MSE 灰度下线 (mse-gray-offline)', value: 'mse-gray-offline' },
+              { label: 'Nacos 配置变更 (nacos)', value: 'nacos' },
+              { label: 'Apollo 配置变更 (apollo)', value: 'apollo' },
+              { label: 'Jira 状态流转 (jira)', value: 'jira' },
+              { label: '飞书项目状态流转 (meego-transition)', value: 'meego-transition' },
+              { label: 'TAPD 状态流转 (tapd)', value: 'tapd' },
+              { label: 'Grafana 质量检测 (grafana)', value: 'grafana' },
+              { label: '蓝鲸任务执行 (blueking)', value: 'blueking' },
+              { label: '观测云检测 (guanceyun-check)', value: 'guanceyun-check' },
             ]}
           />
         </div>

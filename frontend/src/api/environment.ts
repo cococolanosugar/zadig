@@ -900,6 +900,18 @@ export const environmentApi = {
   },
 
   /**
+   * 获取 SAE 命名空间列表
+   * GET /api/aslan/environment/environments/sae/namespace?projectName=&regionID=
+   */
+  async getSaeNamespaces(projectName: string, regionID: string): Promise<Array<{ namespace_id: string; namespace_name: string }>> {
+    const res = await http.get<any>(
+      `/api/aslan/environment/environments/sae/namespace?projectName=${encodeURIComponent(projectName)}&regionID=${encodeURIComponent(regionID)}`,
+      { skipErrorHandler: true }
+    );
+    return Array.isArray(res) ? res : res?.namespaces || [];
+  },
+
+  /**
    * SAE 环境下的应用列表（用于变更单抽屉选择 appID）
    * GET /api/aslan/environment/environments/sae/app
    */

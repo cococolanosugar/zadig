@@ -27,6 +27,7 @@ import templateApi, {
   type ScannerTemplateItem,
   templateCrudApi,
 } from '../../api/template';
+import { workflowApi } from '../../api/workflow';
 import { settingsApi } from '../../api/settings';
 import { feedback } from '../../utils/feedback';
 
@@ -66,6 +67,34 @@ export const TemplateCenterPage: React.FC = () => {
     kind?: string;
   } | null>(null);
   const [viewingWorkflow, setViewingWorkflow] = useState<WorkflowTemplateItem | null>(null);
+  const [templateVersions, setTemplateVersions] = useState<any[]>([]);
+  const [templateReferences, setTemplateReferences] = useState<any[]>([]);
+  const [loadingVersions, setLoadingVersions] = useState(false);
+  const [loadingReferences, setLoadingReferences] = useState(false);
+  const [diffModalVisible, setDiffModalVisible] = useState(false);
+  const [diffContent, setDiffContent] = useState<string>('');
+
+  useEffect(() => {
+    if (!viewingWorkflow) {
+      setTemplateVersions([]);
+      setTemplateReferences([]);
+      return;
+    }
+    const tplId = (viewingWorkflow.id as string) || viewingWorkflow.template_name;
+    if (!tplId) return;
+    setLoadingVersions(true);
+    setLoadingReferences(true);
+    workflowApi
+      .listWorkflowTemplateVersions(tplId)
+      .then((res) => setTemplateVersions(Array.isArray(res) ? res : []))
+      .catch(() => setTemplateVersions([]))
+      .finally(() => setLoadingVersions(false));
+    workflowApi
+      .listWorkflowTemplateReferences(tplId)
+      .then((res) => setTemplateReferences(Array.isArray(res) ? res : []))
+      .catch(() => setTemplateReferences([]))
+      .finally(() => setLoadingReferences(false));
+  }, [viewingWorkflow]);
 
   const openViewContent = async (kind: 'yaml' | 'dockerfile' | 'build' | 'scanning', id: string, name: string) => {
     setViewing({ title: name, content: '', loading: true, kind });
@@ -1493,11 +1522,96 @@ export const TemplateCenterPage: React.FC = () => {
                     />
                   ),
                 },
+                {
+                  key: 'versions',
+                  label: `历史版本 (${templateVersions.length})`,
+                  children: (
+                    <Table
+                      dataSource={templateVersions}
+                      rowKey={(r, i) => `${r.version || i}`}
+                      pagination={false}
+                      size="small"
+                      loading={loadingVersions}
+                      columns={[
+                        { title: '版本', dataIndex: 'version', key: 'version', render: (v) => <Tag color="blue">v{v}</Tag> },
+                        { title: '修改人', dataIndex: 'create_by', key: 'by', render: (b) => b || '-' },
+                        { title: '描述', dataIndex: 'desc', key: 'desc', render: (d) => d || '-' },
+                        {
+                          title: '操作',
+                          key: 'action',
+                          render: (_, r) => (
+                            <Button
+                              type="link"
+                              size="small"
+                              onClick={async () => {
+                                const tplId = (viewingWorkflow.id as string) || viewingWorkflow.template_name;
+                                try {
+                                  const diff = await workflowApi.diffWorkflowTemplateVersions(tplId, r.version);
+                                  setDiffContent(typeof diff?.diff === 'string' ? diff.diff : JSON.stringify(diff, null, 2));
+                                  setDiffModalVisible(true);
+                                } catch (e: any) {
+                                  feedback.message.error(e?.message || '获取版本差异失败');
+                                }
+                              }}
+                            >
+                              差异对比
+                            </Button>
+                          ),
+                        },
+                      ]}
+                      locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无历史版本" /> }}
+                    />
+                  ),
+                },
+                {
+                  key: 'references',
+                  label: `引用工作流 (${templateReferences.length})`,
+                  children: (
+                    <Table
+                      dataSource={templateReferences}
+                      rowKey={(r, i) => `${r.project_name}_${r.workflow_name}_${i}`}
+                      pagination={false}
+                      size="small"
+                      loading={loadingReferences}
+                      columns={[
+                        { title: '工作流名称', dataIndex: 'workflow_name', key: 'wf', render: (w) => <Text strong>{w}</Text> },
+                        { title: '所属项目', dataIndex: 'project_name', key: 'proj', render: (p) => <Tag color="geekblue">{p}</Tag> },
+                        {
+                          title: '操作',
+                          key: 'action',
+                          render: (_, r) => (
+                            <Button
+                              type="link"
+                              size="small"
+                              onClick={() => navigate(`/v1/projects/detail/${r.project_name}/pipelines`)}
+                            >
+                              查看工作流
+                            </Button>
+                          ),
+                        },
+                      ]}
+                      locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无被引用的工作流" /> }}
+                    />
+                  ),
+                },
               ]}
             />
           </div>
         )}
       </Drawer>
+
+      {/* 工作流模板版本差异 Modal */}
+      <Modal
+        title="工作流模板版本差异对比 (Diff)"
+        open={diffModalVisible}
+        onCancel={() => setDiffModalVisible(false)}
+        footer={<Button type="primary" onClick={() => setDiffModalVisible(false)}>关闭</Button>}
+        width={720}
+      >
+        <pre style={{ background: '#f5f5f5', padding: 12, borderRadius: 6, maxHeight: 400, overflowY: 'auto', fontSize: 12 }}>
+          {diffContent || '未检测到版本差异'}
+        </pre>
+      </Modal>
 
       {/* R9 任务二: 模板引用服务抽屉 */}
       <Drawer

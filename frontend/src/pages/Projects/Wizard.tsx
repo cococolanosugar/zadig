@@ -60,7 +60,7 @@ export const ProjectWizardPage: React.FC = () => {
   const [projectName, setProjectName] = useState<string>(initialProjectName || '');
   const [projectKey, setProjectKey] = useState<string>('');
   const [deployType, setDeployType] = useState<string>(
-    routeDeployType && ['k8s', 'helm', 'host', 'pm'].includes(routeDeployType)
+    routeDeployType && ['k8s', 'helm', 'host', 'pm', 'app', 'external'].includes(routeDeployType)
       ? routeDeployType
       : 'k8s'
   );

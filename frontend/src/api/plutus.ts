@@ -235,6 +235,77 @@ export const plutusApi = {
     );
   },
 
+  /**
+   * 客户版本发布回滚
+   * POST /api/plutus/version/deploy/rollback?productName=&customerName=
+   */
+  async deployRollback(productName: string, customerName: string, payload: unknown = {}): Promise<unknown> {
+    return http.post(
+      `/api/plutus/version/deploy/rollback?productName=${encodeURIComponent(productName)}&customerName=${encodeURIComponent(customerName)}`,
+      payload,
+      { skipErrorHandler: true }
+    );
+  },
+
+  /**
+   * 客户版本发布环境卸载
+   * POST /api/plutus/version/deploy/uninstall?productName=&customerName=
+   */
+  async deployUninstall(productName: string, customerName: string, payload: unknown = {}): Promise<unknown> {
+    return http.post(
+      `/api/plutus/version/deploy/uninstall?productName=${encodeURIComponent(productName)}&customerName=${encodeURIComponent(customerName)}`,
+      payload,
+      { skipErrorHandler: true }
+    );
+  },
+
+  /**
+   * 客户版本发布重试
+   * POST /api/plutus/version/deploy/retry?productName=&customerName=
+   */
+  async deployRetry(productName: string, customerName: string, payload: unknown = {}): Promise<unknown> {
+    return http.post(
+      `/api/plutus/version/deploy/retry?productName=${encodeURIComponent(productName)}&customerName=${encodeURIComponent(customerName)}`,
+      payload,
+      { skipErrorHandler: true }
+    );
+  },
+
+  /**
+   * 获取发布部署参数
+   * GET /api/plutus/version/deploy/parameters?productName=&customerName=
+   */
+  async getDeployParameters(productName: string, customerName: string): Promise<unknown> {
+    return http.get(
+      `/api/plutus/version/deploy/parameters?productName=${encodeURIComponent(productName)}&customerName=${encodeURIComponent(customerName)}`,
+      { skipErrorHandler: true }
+    );
+  },
+
+  /**
+   * 获取版本配置环境变量 Keys
+   * GET /api/plutus/version/keys?productName=&versionName=
+   */
+  async getVersionKeys(productName: string, versionName: string): Promise<string[]> {
+    const res = await http.get<string[]>(
+      `/api/plutus/version/keys?productName=${encodeURIComponent(productName)}&versionName=${encodeURIComponent(versionName)}`,
+      { skipErrorHandler: true }
+    );
+    return Array.isArray(res) ? res : [];
+  },
+
+  /**
+   * 获取发布关联的 Helm 服务列表
+   * GET /api/plutus/services/getHelmServices?productName=
+   */
+  async getHelmServices(productName: string): Promise<unknown[]> {
+    const res = await http.get<unknown[]>(
+      `/api/plutus/services/getHelmServices?productName=${encodeURIComponent(productName)}`,
+      { skipErrorHandler: true }
+    );
+    return Array.isArray(res) ? res : [];
+  },
+
   async checkVersion(productName: string, customerName: string): Promise<unknown> {
     return http.get(
       `/api/plutus/version/check?productName=${encodeURIComponent(productName)}&customerName=${encodeURIComponent(customerName)}`,

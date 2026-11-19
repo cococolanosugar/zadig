@@ -120,7 +120,23 @@ export const SprintsPage: React.FC = () => {
         `/api/aslan/sprint_management/v1/sprint_template?projectName=${projectName}&pageNum=1&pageSize=200`,
         { skipErrorHandler: true }
       );
-      setTemplates(Array.isArray(res?.list) ? res.list : []);
+      const list = Array.isArray(res?.list) ? res.list : [];
+      if (list.length === 0) {
+        // 若用户未自定义模板，拉取系统预置默认模板
+        try {
+          const def = await http.get<SprintTemplateItem>(
+            `/api/aslan/sprint_management/v1/sprint_template/default?projectName=${projectName}`,
+            { skipErrorHandler: true }
+          );
+          if (def && (def.name || def.id)) {
+            setTemplates([def]);
+            return;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      setTemplates(list);
     } catch {
       setTemplates([]);
     }

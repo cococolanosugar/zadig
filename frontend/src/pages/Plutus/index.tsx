@@ -17,6 +17,7 @@ import {
   Row,
   Col,
   Statistic,
+  Dropdown,
 } from 'antd';
 import {
   RocketOutlined,
@@ -30,6 +31,7 @@ import {
   PlusOutlined,
   SendOutlined,
   InfoCircleOutlined,
+  DownOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
@@ -194,6 +196,36 @@ export const PlutusDeliveryPage: React.FC = () => {
     }
   };
 
+  const handleRollbackCustomer = async (r: PlutusCustomer) => {
+    try {
+      await plutusApi.deployRollback(currentProjectName, r.customer_name);
+      feedback.message.success(`已发起客户 [${r.customer_name}] 的版本回滚`);
+      loadData();
+    } catch (err: unknown) {
+      feedback.message.error(err instanceof Error ? err.message : '版本回滚失败');
+    }
+  };
+
+  const handleRetryCustomer = async (r: PlutusCustomer) => {
+    try {
+      await plutusApi.deployRetry(currentProjectName, r.customer_name);
+      feedback.message.success(`已发起客户 [${r.customer_name}] 的发布重试`);
+      loadData();
+    } catch (err: unknown) {
+      feedback.message.error(err instanceof Error ? err.message : '发布重试失败');
+    }
+  };
+
+  const handleUninstallCustomer = async (r: PlutusCustomer) => {
+    try {
+      await plutusApi.deployUninstall(currentProjectName, r.customer_name);
+      feedback.message.success(`已发起客户 [${r.customer_name}] 的环境卸载`);
+      loadData();
+    } catch (err: unknown) {
+      feedback.message.error(err instanceof Error ? err.message : '环境卸载失败');
+    }
+  };
+
   // 客户列表表格列
   const customerColumns: ColumnsType<PlutusCustomer> = [
     {
@@ -250,24 +282,65 @@ export const PlutusDeliveryPage: React.FC = () => {
           >
             控制台
           </Button>
-          <Button
-            type="link"
-            size="small"
-            danger
-            onClick={() => {
-              feedback.modal?.confirm({
-                title: `确认移除客户 [${r.customer_name}]？`,
-                content: '移除后将停止该客户的私有化版本持续交付追踪。',
-                onOk: async () => {
-                  await plutusApi.deleteCustomer(currentProjectName, r.customer_name);
-                  feedback.message.success('已移除客户');
-                  loadData();
+          <Dropdown
+            menu={{
+              items: [
+                {
+                  key: 'retry',
+                  label: '重试发布',
+                  onClick: () => handleRetryCustomer(r),
                 },
-              });
+                {
+                  key: 'rollback',
+                  label: '回滚版本',
+                  onClick: () => {
+                    feedback.modal?.confirm({
+                      title: `确认回滚客户 [${r.customer_name}] 的版本？`,
+                      content: '将回滚至上一稳定交付版本。',
+                      onOk: () => handleRollbackCustomer(r),
+                    });
+                  },
+                },
+                {
+                  type: 'divider',
+                },
+                {
+                  key: 'uninstall',
+                  danger: true,
+                  label: '卸载环境',
+                  onClick: () => {
+                    feedback.modal?.confirm({
+                      title: `确认卸载客户 [${r.customer_name}] 的环境？`,
+                      content: '将清理该客户命名空间下的所有交付部署资源。',
+                      okButtonProps: { danger: true },
+                      onOk: () => handleUninstallCustomer(r),
+                    });
+                  },
+                },
+                {
+                  key: 'remove',
+                  danger: true,
+                  label: '移除客户',
+                  onClick: () => {
+                    feedback.modal?.confirm({
+                      title: `确认移除客户 [${r.customer_name}]？`,
+                      content: '移除后将停止该客户的私有化版本持续交付追踪。',
+                      okButtonProps: { danger: true },
+                      onOk: async () => {
+                        await plutusApi.deleteCustomer(currentProjectName, r.customer_name);
+                        feedback.message.success('已移除客户');
+                        loadData();
+                      },
+                    });
+                  },
+                },
+              ],
             }}
           >
-            移除
-          </Button>
+            <Button type="link" size="small">
+              更多 <DownOutlined style={{ fontSize: 10 }} />
+            </Button>
+          </Dropdown>
         </Space>
       ),
     },
@@ -659,6 +732,21 @@ export const PlutusDeliveryPage: React.FC = () => {
         onClose={() => setConsoleDrawerVisible(false)}
         size={720}
         destroyOnHidden
+        extra={
+          currentCustomer && (
+            <Space>
+              <Button size="small" onClick={() => handleRetryCustomer(currentCustomer)}>
+                重试发布
+              </Button>
+              <Button size="small" onClick={() => handleRollbackCustomer(currentCustomer)}>
+                回滚版本
+              </Button>
+              <Button size="small" danger onClick={() => handleUninstallCustomer(currentCustomer)}>
+                卸载环境
+              </Button>
+            </Space>
+          )
+        }
       >
         {currentCustomer && (
           <Space orientation="vertical" style={{ width: '100%' }} size={16}>

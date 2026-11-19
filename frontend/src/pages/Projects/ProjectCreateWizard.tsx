@@ -153,11 +153,11 @@ export function getPostCreateRoute(
     case 'helm':
       return `/v1/projects/create/${projectName}/helm/info?rightbar=step`;
     case 'external':
-      return `/v1/projects/create/${projectName}/host/config?step=1`;
+      return `/v1/projects/create/${projectName}/k8s/service?step=1&create_env_type=external`;
     case 'host':
       return appType === 'mobile'
-        ? `/v1/projects/create/${projectName}/app/info`
-        : `/v1/projects/create/${projectName}/pm/info`;
+        ? `/v1/projects/create/${projectName}/app/info?rightbar=step`
+        : `/v1/projects/create/${projectName}/pm/info?rightbar=step`;
     case 'agent':
       return `/v1/projects/detail/${projectName}/agents`;
     default: {

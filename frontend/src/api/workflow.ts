@@ -29,6 +29,17 @@ export type JobType =
   | 'sql'
   | 'plugin'
   | 'jenkins'
+  | 'sae-deploy'
+  | 'mse-gray-release'
+  | 'mse-gray-offline'
+  | 'jira'
+  | 'meego-transition'
+  | 'tapd'
+  | 'nacos'
+  | 'apollo'
+  | 'grafana'
+  | 'blueking'
+  | 'guanceyun-check'
   | (string & {});
 
 export interface DeployHelmChartItem {
@@ -1332,6 +1343,90 @@ export const workflowApi = {
       skipErrorHandler: true,
     });
     return Array.isArray(res) ? res : [];
+  },
+
+  /**
+   * 渲染 MSE 服务 YAML
+   * POST /api/aslan/workflow/v4/mse/render
+   */
+  async renderMseServiceYaml(payload: unknown): Promise<{ yaml: string }> {
+    return http.post('/api/aslan/workflow/v4/mse/render', payload, { skipErrorHandler: true });
+  },
+
+  /**
+   * 获取 MSE 灰度下线资源
+   * GET /api/aslan/workflow/v4/mse/offline?grayTag=&envName=&projectName=
+   */
+  async getMseOfflineResources(grayTag: string, envName: string, projectName: string): Promise<string[]> {
+    const res = await http.get<string[]>(
+      `/api/aslan/workflow/v4/mse/offline?grayTag=${encodeURIComponent(grayTag)}&envName=${encodeURIComponent(envName)}&projectName=${encodeURIComponent(projectName)}`,
+      { skipErrorHandler: true }
+    );
+    return Array.isArray(res) ? res : [];
+  },
+
+  /**
+   * 获取环境中已发布的 MSE 灰度标签列表
+   * GET /api/aslan/workflow/v4/mse/:envName/tag?projectName=
+   */
+  async getMseTagsInEnv(envName: string, projectName: string): Promise<string[]> {
+    const res = await http.get<string[]>(
+      `/api/aslan/workflow/v4/mse/${encodeURIComponent(envName)}/tag?projectName=${encodeURIComponent(projectName)}`,
+      { skipErrorHandler: true }
+    );
+    return Array.isArray(res) ? res : [];
+  },
+
+  /**
+   * 工作流任务历史高级过滤器列表
+   * GET /api/aslan/workflow/v4/workflowtask/filter/workflow/:name
+   */
+  async getWorkflowTaskFilters(workflowName: string): Promise<unknown> {
+    return http.get(`/api/aslan/workflow/v4/workflowtask/filter/workflow/${encodeURIComponent(workflowName)}`, {
+      skipErrorHandler: true,
+    });
+  },
+
+  /**
+   * 工作流模板历史版本列表
+   * GET /api/aslan/workflow/v4/templates/:templateID/versions
+   */
+  async listWorkflowTemplateVersions(templateID: string): Promise<Array<{ version: number; create_time?: number; create_by?: string; desc?: string }>> {
+    const res = await http.get<any>(`/api/aslan/workflow/v4/templates/${encodeURIComponent(templateID)}/versions`, {
+      skipErrorHandler: true,
+    });
+    return Array.isArray(res) ? res : res?.versions || [];
+  },
+
+  /**
+   * 工作流模板版本差异 Diff
+   * GET /api/aslan/workflow/v4/templates/:templateID/diff?from_version=
+   */
+  async diffWorkflowTemplateVersions(templateID: string, fromVersion: number): Promise<{ diff?: string; current?: unknown; target?: unknown }> {
+    return http.get(`/api/aslan/workflow/v4/templates/${encodeURIComponent(templateID)}/diff?from_version=${fromVersion}`, {
+      skipErrorHandler: true,
+    });
+  },
+
+  /**
+   * 引用该工作流模板的工作流列表
+   * GET /api/aslan/workflow/v4/templates/:templateID/references
+   */
+  async listWorkflowTemplateReferences(templateID: string): Promise<Array<{ workflow_name: string; project_name: string }>> {
+    const res = await http.get<any>(`/api/aslan/workflow/v4/templates/${encodeURIComponent(templateID)}/references`, {
+      skipErrorHandler: true,
+    });
+    return Array.isArray(res) ? res : res?.workflows || [];
+  },
+
+  /**
+   * 按环境一键自动生成工作流
+   * POST /api/aslan/workflow/v4/auto?projectName=
+   */
+  async autoGenerateWorkflow(projectName: string, envName: string): Promise<unknown> {
+    return http.post(`/api/aslan/workflow/v4/auto?projectName=${encodeURIComponent(projectName)}`, { env_name: envName }, {
+      skipErrorHandler: true,
+    });
   },
 };
 

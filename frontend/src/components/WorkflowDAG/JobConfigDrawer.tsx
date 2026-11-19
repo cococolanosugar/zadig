@@ -289,6 +289,35 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
               };
             })()
           : {}),
+        // sae-deploy
+        sae_application_id: (job.spec?.application_id as string) || (job.spec?.app_id as string) || '',
+        sae_application_name: (job.spec?.application_name as string) || (job.spec?.app_name as string) || '',
+        sae_namespace: (job.spec?.namespace as string) || '',
+        sae_image: (job.spec?.image as string) || '',
+        sae_batch_count: Number(job.spec?.batch_count) || 1,
+        // mse-gray-release / mse-gray-offline
+        mse_env_name: (job.spec?.env_name as string) || 'dev',
+        mse_gray_tag: (job.spec?.gray_tag as string) || 'gray-v1',
+        mse_base_env_name: (job.spec?.base_env_name as string) || 'dev',
+        // nacos / apollo
+        config_server_id: (job.spec?.nacos_id as string) || (job.spec?.apollo_id as string) || '',
+        config_namespace_id: (job.spec?.namespace_id as string) || (job.spec?.namespace as string) || '',
+        config_group: (job.spec?.group as string) || (job.spec?.cluster as string) || 'DEFAULT_GROUP',
+        config_data_id: (job.spec?.data_id as string) || (job.spec?.app_id as string) || '',
+        config_content: (job.spec?.content as string) || '',
+        // jira / meego / tapd
+        pm_project_id: (job.spec?.project_id as string) || (job.spec?.project_key as string) || '',
+        pm_issue_key: (job.spec?.issue_key as string) || (job.spec?.issue_id as string) || '',
+        pm_target_status: (job.spec?.target_status as string) || (job.spec?.transition_id as string) || '',
+        // grafana / guanceyun
+        metrics_datasource_id: (job.spec?.datasource_id as string) || '',
+        metrics_query: (job.spec?.query as string) || (job.spec?.promql as string) || '',
+        metrics_threshold: (job.spec?.threshold as string) || '<= 0.05',
+        metrics_check_duration: Number(job.spec?.check_duration) || 60,
+        // blueking
+        blueking_tool_id: (job.spec?.tool_id as string) || '',
+        blueking_business_id: (job.spec?.business_id as string) || '',
+        blueking_template_id: (job.spec?.job_template_id as string) || '',
       });
       // 同步已保存的 plugin 模板选中态（模板列表加载后会再次对齐）
       if (job.type === 'plugin' && job.spec?.plugin) {
@@ -976,6 +1005,59 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
                 ...((job.spec?.advanced_setting as Record<string, unknown>) || {}),
                 timeout: Number(values.timeout) || 600,
               },
+            }
+          : {}),
+        ...(job.type === 'sae-deploy'
+          ? {
+              application_id: (values.sae_application_id as string) || '',
+              application_name: (values.sae_application_name as string) || '',
+              namespace: (values.sae_namespace as string) || '',
+              image: (values.sae_image as string) || '',
+              batch_count: Number(values.sae_batch_count) || 1,
+            }
+          : {}),
+        ...(job.type === 'mse-gray-release' || job.type === 'mse-gray-offline'
+          ? {
+              env_name: (values.mse_env_name as string) || '',
+              gray_tag: (values.mse_gray_tag as string) || '',
+              base_env_name: (values.mse_base_env_name as string) || '',
+            }
+          : {}),
+        ...(job.type === 'nacos' || job.type === 'apollo'
+          ? {
+              nacos_id: (values.config_server_id as string) || '',
+              apollo_id: (values.config_server_id as string) || '',
+              namespace_id: (values.config_namespace_id as string) || '',
+              namespace: (values.config_namespace_id as string) || '',
+              group: (values.config_group as string) || '',
+              cluster: (values.config_group as string) || '',
+              data_id: (values.config_data_id as string) || '',
+              app_id: (values.config_data_id as string) || '',
+              content: (values.config_content as string) || '',
+            }
+          : {}),
+        ...(job.type === 'jira' || job.type === 'meego-transition' || job.type === 'tapd'
+          ? {
+              project_id: (values.pm_project_id as string) || '',
+              issue_key: (values.pm_issue_key as string) || '',
+              target_status: (values.pm_target_status as string) || '',
+              transition_id: (values.pm_target_status as string) || '',
+            }
+          : {}),
+        ...(job.type === 'grafana' || job.type === 'guanceyun-check'
+          ? {
+              datasource_id: (values.metrics_datasource_id as string) || '',
+              query: (values.metrics_query as string) || '',
+              promql: (values.metrics_query as string) || '',
+              threshold: (values.metrics_threshold as string) || '',
+              check_duration: Number(values.metrics_check_duration) || 60,
+            }
+          : {}),
+        ...(job.type === 'blueking'
+          ? {
+              tool_id: (values.blueking_tool_id as string) || '',
+              business_id: (values.blueking_business_id as string) || '',
+              job_template_id: (values.blueking_template_id as string) || '',
             }
           : {}),
       },
@@ -3491,6 +3573,127 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
               rules={[{ required: true, message: '请设置超时时间' }]}
             >
               <InputNumber min={1} max={86400} style={{ width: '100%' }} placeholder="600" />
+            </Form.Item>
+          </>
+        )}
+
+        {/* SAE 部署任务配置 */}
+        {job?.type === 'sae-deploy' && (
+          <>
+            <Divider titlePlacement="start">SAE 部署任务配置</Divider>
+            <Form.Item name="sae_application_id" label="SAE 应用 ID" rules={[{ required: true, message: '请填写 SAE 应用 ID' }]}>
+              <Input placeholder="例如: 12345678-abcd-ef01-2345-6789abcdef01" />
+            </Form.Item>
+            <Form.Item name="sae_application_name" label="应用名称">
+              <Input placeholder="应用显示名称" />
+            </Form.Item>
+            <Form.Item name="sae_namespace" label="命名空间" rules={[{ required: true, message: '请填写命名空间' }]}>
+              <Input placeholder="例如: cn-beijing:prod" />
+            </Form.Item>
+            <Form.Item name="sae_image" label="部署镜像" rules={[{ required: true, message: '请填写部署镜像' }]}>
+              <Input placeholder="registry.cn-beijing.aliyuncs.com/ns/app:v1.0.0" />
+            </Form.Item>
+            <Form.Item name="sae_batch_count" label="分批发布批次">
+              <InputNumber min={1} max={10} style={{ width: '100%' }} placeholder="1" />
+            </Form.Item>
+          </>
+        )}
+
+        {/* MSE 灰度发布 / 灰度下线 */}
+        {(job?.type === 'mse-gray-release' || job?.type === 'mse-gray-offline') && (
+          <>
+            <Divider titlePlacement="start">
+              {job?.type === 'mse-gray-release' ? 'MSE 灰度发布任务配置' : 'MSE 灰度下线任务配置'}
+            </Divider>
+            <Form.Item name="mse_env_name" label="目标环境" rules={[{ required: true, message: '请选择或填写目标环境' }]}>
+              <Select placeholder="选择环境" options={envOptions.length > 0 ? envOptions : [{ label: 'dev', value: 'dev' }, { label: 'prod', value: 'prod' }]} />
+            </Form.Item>
+            <Form.Item name="mse_gray_tag" label="灰度标签 (Gray Tag)" rules={[{ required: true, message: '请填写灰度标签' }]}>
+              <Input placeholder="例如: gray-v1 或 canary-test" />
+            </Form.Item>
+            {job?.type === 'mse-gray-release' && (
+              <Form.Item name="mse_base_env_name" label="基准环境">
+                <Select placeholder="选择基准环境" options={envOptions.length > 0 ? envOptions : [{ label: 'dev', value: 'dev' }, { label: 'prod', value: 'prod' }]} />
+              </Form.Item>
+            )}
+          </>
+        )}
+
+        {/* Nacos / Apollo 配置变更 */}
+        {(job?.type === 'nacos' || job?.type === 'apollo') && (
+          <>
+            <Divider titlePlacement="start">
+              {job?.type === 'nacos' ? 'Nacos 配置中心配置' : 'Apollo 配置中心配置'}
+            </Divider>
+            <Form.Item name="config_server_id" label="配置中心实例" rules={[{ required: true, message: '请填写配置中心集成 ID' }]}>
+              <Input placeholder="集成 ID 或系统配置实例标识" />
+            </Form.Item>
+            <Form.Item name="config_namespace_id" label={job?.type === 'nacos' ? '命名空间 ID' : '命名空间 (Namespace)'}>
+              <Input placeholder={job?.type === 'nacos' ? '例如: public 或 dev-ns' : '例如: application'} />
+            </Form.Item>
+            <Form.Item name="config_group" label={job?.type === 'nacos' ? 'Group 分组' : 'Cluster 集群'}>
+              <Input placeholder={job?.type === 'nacos' ? 'DEFAULT_GROUP' : 'default'} />
+            </Form.Item>
+            <Form.Item name="config_data_id" label={job?.type === 'nacos' ? 'Data ID' : 'App ID'} rules={[{ required: true, message: '请填写 DataID 或 AppID' }]}>
+              <Input placeholder="例如: app-service.yaml" />
+            </Form.Item>
+            <Form.Item name="config_content" label="配置内容">
+              <Input.TextArea rows={4} placeholder="YAML、Properties 或 JSON 配置文本" />
+            </Form.Item>
+          </>
+        )}
+
+        {/* Jira / Meego / TAPD 项目管理流转 */}
+        {(job?.type === 'jira' || job?.type === 'meego-transition' || job?.type === 'tapd') && (
+          <>
+            <Divider titlePlacement="start">
+              {job?.type === 'jira' ? 'Jira 状态流转配置' : job?.type === 'meego-transition' ? '飞书项目状态流转配置' : 'TAPD 状态流转配置'}
+            </Divider>
+            <Form.Item name="pm_project_id" label="项目 Key / 空间 ID" rules={[{ required: true, message: '请填写项目标识' }]}>
+              <Input placeholder="例如: PROJ 或 6348123" />
+            </Form.Item>
+            <Form.Item name="pm_issue_key" label="工作项 / Issue 标识" rules={[{ required: true, message: '请填写工作项参数' }]}>
+              <Input placeholder="例如: PROJ-102 或 {{.workflow.params.issue_id}}" />
+            </Form.Item>
+            <Form.Item name="pm_target_status" label="目标状态 / 流转动作 ID" rules={[{ required: true, message: '请填写流转动作' }]}>
+              <Input placeholder="例如: Done 或 Transition ID 31" />
+            </Form.Item>
+          </>
+        )}
+
+        {/* Grafana / 观测云质量检测 */}
+        {(job?.type === 'grafana' || job?.type === 'guanceyun-check') && (
+          <>
+            <Divider titlePlacement="start">
+              {job?.type === 'grafana' ? 'Grafana 指标检测配置' : '观测云质量检测配置'}
+            </Divider>
+            <Form.Item name="metrics_datasource_id" label="数据源 ID">
+              <Input placeholder="数据源标识" />
+            </Form.Item>
+            <Form.Item name="metrics_query" label="检索查询 (PromQL / 查询语法)" rules={[{ required: true, message: '请填写检索表达式' }]}>
+              <Input.TextArea rows={3} placeholder="rate(http_requests_total{status=~'5..'}[5m]) / rate(http_requests_total[5m])" />
+            </Form.Item>
+            <Form.Item name="metrics_threshold" label="判定失败阈值" rules={[{ required: true, message: '请填写判定阈值' }]}>
+              <Input placeholder="例如: > 0.05 或 > 500" />
+            </Form.Item>
+            <Form.Item name="metrics_check_duration" label="持续观察时间 (秒)">
+              <InputNumber min={10} max={3600} style={{ width: '100%' }} placeholder="60" />
+            </Form.Item>
+          </>
+        )}
+
+        {/* 蓝鲸任务执行 */}
+        {job?.type === 'blueking' && (
+          <>
+            <Divider titlePlacement="start">蓝鲸作业平台配置</Divider>
+            <Form.Item name="blueking_tool_id" label="蓝鲸集成 ID">
+              <Input placeholder="蓝鲸集成工具标识" />
+            </Form.Item>
+            <Form.Item name="blueking_business_id" label="蓝鲸业务 ID (BK Biz ID)" rules={[{ required: true, message: '请填写业务 ID' }]}>
+              <Input placeholder="例如: 2" />
+            </Form.Item>
+            <Form.Item name="blueking_template_id" label="作业模板 ID" rules={[{ required: true, message: '请填写作业模板 ID' }]}>
+              <Input placeholder="例如: 100012" />
             </Form.Item>
           </>
         )}
