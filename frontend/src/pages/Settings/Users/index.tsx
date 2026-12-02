@@ -6,7 +6,7 @@ import {
   ProFormSelect,
 } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
-import { Button, Tag, Tabs, Space, Popconfirm, Typography, Form, Modal, Descriptions, Spin, Input } from 'antd';
+import { Alert, Button, Tag, Tabs, Space, Popconfirm, Typography, Form, Modal, Descriptions, Spin, Input } from 'antd';
 import {
   PlusOutlined,
   DeleteOutlined,
@@ -16,17 +16,19 @@ import {
   SafetyOutlined,
   EditOutlined,
   KeyOutlined,
+  AppstoreOutlined,
 } from '@ant-design/icons';
 import {
   settingsApi,
   type UserManagementItem,
   type UserGroupItem,
 } from '../../../api/settings';
-import { rbacApi } from '../../../api/rbac';
+import { rbacApi, type RoleTemplate } from '../../../api/rbac';
 import { authApi } from '../../../api/auth';
 import { feedback } from '../../../utils/feedback';
 import { useAuthStore } from '../../../stores/auth';
 import { GroupMembersDrawer } from './GroupMembersDrawer';
+import { RoleEditorModal, type RoleEditorTarget } from './RoleEditorModal';
 
 const { Text, Title } = Typography;
 
@@ -34,6 +36,8 @@ export const UsersPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState('users');
   const userActionRef = useRef<ActionType>(null);
   const groupActionRef = useRef<ActionType>(null);
+  const systemRoleActionRef = useRef<ActionType>(null);
+  const projectRoleActionRef = useRef<ActionType>(null);
   // R16 任务4: 系统用户总数统计（GET /api/v1/users/count，异常时静默降级不影响表格）
   const [userCount, setUserCount] = useState<number | null>(null);
   const userInfo = useAuthStore((state) => state.userInfo);
@@ -434,18 +438,26 @@ export const UsersPage: React.FC = () => {
     },
   ];
 
-  // Round3: 系统角色（GET /api/v1/policy/roles?namespace=*）
+  // Round3: 系统角色（GET /api/v1/policy/roles?namespace=*）与全局项目角色模板（GET /api/v1/policy/role-templates）
   type SystemRoleRow = { id?: number; name: string; desc?: string; type?: string; namespace?: string };
   const [roleDetailOpen, setRoleDetailOpen] = useState(false);
   const [roleDetailLoading, setRoleDetailLoading] = useState(false);
   const [roleDetail, setRoleDetail] = useState<{ name: string; desc?: string; rules: Array<{ resource: string; verbs: string[] }> } | null>(null);
+  const [roleEditorState, setRoleEditorState] = useState<{
+    open: boolean;
+    scope: 'system' | 'project';
+    editingRole: RoleEditorTarget | null;
+  }>({ open: false, scope: 'system', editingRole: null });
 
-  const openRoleDetail = async (role: SystemRoleRow) => {
+  const openRoleDetail = async (role: { name: string; desc?: string }, scope: 'system' | 'project' = 'system') => {
     setRoleDetailOpen(true);
     setRoleDetailLoading(true);
     setRoleDetail({ name: role.name, desc: role.desc, rules: [] });
     try {
-      const detail = await rbacApi.getRole('*', role.name);
+      const detail =
+        scope === 'system'
+          ? await rbacApi.getRole('*', role.name)
+          : await rbacApi.getRoleTemplate(role.name);
       setRoleDetail({
         name: detail?.name || role.name,
         desc: detail?.desc || role.desc,
@@ -464,11 +476,25 @@ export const UsersPage: React.FC = () => {
   const handleDeleteSystemRole = async (name: string) => {
     try {
       await rbacApi.deleteRole('*', name);
-      feedback.message.success(`角色 [${name}] 已删除`);
+      feedback.message.success(`系统角色 [${name}] 已删除`);
+      systemRoleActionRef.current?.reload();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
         || (err instanceof Error ? err.message : '')
         || '删除角色失败';
+      feedback.message.error(msg);
+    }
+  };
+
+  const handleDeleteProjectRoleTemplate = async (name: string) => {
+    try {
+      await rbacApi.deleteRoleTemplate(name);
+      feedback.message.success(`项目角色模板 [${name}] 已删除`);
+      projectRoleActionRef.current?.reload();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        || (err instanceof Error ? err.message : '')
+        || '删除项目角色模板失败';
       feedback.message.error(msg);
     }
   };
@@ -506,7 +532,7 @@ export const UsersPage: React.FC = () => {
         const isSystem = record.type === 'system';
         return (
           <Space size={4}>
-            <Button type="link" size="small" onClick={() => openRoleDetail(record)}>
+            <Button type="link" size="small" onClick={() => openRoleDetail(record, 'system')}>
               查看权限详情
             </Button>
             <Button
@@ -514,6 +540,13 @@ export const UsersPage: React.FC = () => {
               size="small"
               disabled={isSystem}
               title={isSystem ? '系统内置角色不可修改' : '修改角色'}
+              onClick={() =>
+                setRoleEditorState({
+                  open: true,
+                  scope: 'system',
+                  editingRole: { name: record.name, desc: record.desc },
+                })
+              }
             >
               修改
             </Button>
@@ -524,8 +557,82 @@ export const UsersPage: React.FC = () => {
             ) : (
               <Popconfirm
                 title="确定删除此角色？"
-                description="系统内置角色不可删除"
+                description="删除后已绑定该角色的授权将失效"
                 onConfirm={() => handleDeleteSystemRole(record.name)}
+                okText="删除"
+                cancelText="取消"
+              >
+                <Button type="link" size="small" danger>
+                  删除
+                </Button>
+              </Popconfirm>
+            )}
+          </Space>
+        );
+      },
+    },
+  ];
+
+  const projectRoleColumns: ProColumns<RoleTemplate>[] = [
+    {
+      title: '模板名称',
+      dataIndex: 'name',
+      key: 'name',
+      render: (text) => (
+        <Space orientation="horizontal">
+          <AppstoreOutlined style={{ color: '#0066ff' }} />
+          <Text strong>{String(text)}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: '说明',
+      dataIndex: 'desc',
+      key: 'desc',
+      render: (text) => <Text type="secondary">{String(text || '-')}</Text>,
+    },
+    {
+      title: '类型',
+      dataIndex: 'type',
+      key: 'type',
+      width: 120,
+      render: (t) => (Number(t) === 1 ? <Tag color="gold">系统预定义</Tag> : <Tag color="blue">自定义模板</Tag>),
+    },
+    {
+      title: '操作',
+      key: 'project_role_action',
+      width: 220,
+      render: (_, record) => {
+        const isBuiltIn = Number(record.type) === 1;
+        return (
+          <Space size={4}>
+            <Button type="link" size="small" onClick={() => openRoleDetail(record, 'project')}>
+              查看权限详情
+            </Button>
+            <Button
+              type="link"
+              size="small"
+              disabled={isBuiltIn}
+              title={isBuiltIn ? '预定义项目角色模板不可修改' : '修改模板'}
+              onClick={() =>
+                setRoleEditorState({
+                  open: true,
+                  scope: 'project',
+                  editingRole: { name: record.name, desc: record.desc },
+                })
+              }
+            >
+              修改
+            </Button>
+            {isBuiltIn ? (
+              <Button type="link" size="small" danger disabled title="预定义项目角色模板不可删除">
+                删除
+              </Button>
+            ) : (
+              <Popconfirm
+                title={`确定删除项目角色模板 [${record.name}]？`}
+                description="删除后不会影响已单独覆盖权限的项目角色"
+                onConfirm={() => handleDeleteProjectRoleTemplate(record.name)}
                 okText="删除"
                 cancelText="取消"
               >
@@ -700,10 +807,23 @@ export const UsersPage: React.FC = () => {
             ),
             children: (
               <ProTable<SystemRoleRow>
+                actionRef={systemRoleActionRef}
                 rowKey="name"
                 search={false}
                 cardBordered={false}
                 options={{ density: false, fullScreen: true, reload: true, setting: false }}
+                toolBarRender={() => [
+                  <Button
+                    key="create-system-role"
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={() =>
+                      setRoleEditorState({ open: true, scope: 'system', editingRole: null })
+                    }
+                  >
+                    新建系统角色
+                  </Button>,
+                ]}
                 request={async () => {
                   const list = await settingsApi.getSystemRoles();
                   return {
@@ -717,6 +837,55 @@ export const UsersPage: React.FC = () => {
                   emptyText: <Typography.Text type="secondary">暂无系统角色</Typography.Text>,
                 }}
               />
+            ),
+          },
+          {
+            key: 'projectRoles',
+            label: (
+              <span>
+                <AppstoreOutlined /> 项目角色模板
+              </span>
+            ),
+            children: (
+              <>
+                <Alert
+                  type="info"
+                  showIcon
+                  title="全局项目角色模板可用于各项目的权限管理同步分配；系统预定义模板不可修改或删除。"
+                  style={{ marginBottom: 16 }}
+                />
+                <ProTable<RoleTemplate>
+                  actionRef={projectRoleActionRef}
+                  rowKey="name"
+                  search={false}
+                  cardBordered={false}
+                  options={{ density: false, fullScreen: true, reload: true, setting: false }}
+                  toolBarRender={() => [
+                    <Button
+                      key="create-project-role-template"
+                      type="primary"
+                      icon={<PlusOutlined />}
+                      onClick={() =>
+                        setRoleEditorState({ open: true, scope: 'project', editingRole: null })
+                      }
+                    >
+                      新建项目角色模板
+                    </Button>,
+                  ]}
+                  request={async () => {
+                    const list = await rbacApi.listRoleTemplates();
+                    return {
+                      data: list,
+                      success: true,
+                      total: list.length,
+                    };
+                  }}
+                  columns={projectRoleColumns}
+                  locale={{
+                    emptyText: <Typography.Text type="secondary">暂无项目角色模板</Typography.Text>,
+                  }}
+                />
+              </>
             ),
           },
         ]}
@@ -883,6 +1052,23 @@ export const UsersPage: React.FC = () => {
         }}
         group={selectedGroupForMembers}
         onSuccess={() => groupActionRef.current?.reload()}
+      />
+
+      {/* 系统角色 & 项目角色模板 创建/编辑弹窗 */}
+      <RoleEditorModal
+        open={roleEditorState.open}
+        scope={roleEditorState.scope}
+        editingRole={roleEditorState.editingRole}
+        onCancel={() => setRoleEditorState((prev) => ({ ...prev, open: false, editingRole: null }))}
+        onSuccess={() => {
+          const targetScope = roleEditorState.scope;
+          setRoleEditorState((prev) => ({ ...prev, open: false, editingRole: null }));
+          if (targetScope === 'system') {
+            systemRoleActionRef.current?.reload();
+          } else {
+            projectRoleActionRef.current?.reload();
+          }
+        }}
       />
     </div>
   );

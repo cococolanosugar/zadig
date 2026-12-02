@@ -95,6 +95,19 @@ export const rbacApi = {
     );
   },
 
+  /** 更新角色。PUT /api/v1/policy/roles/:name?namespace=，body {name,desc,actions} */
+  async updateRole(
+    projectName: string,
+    name: string,
+    payload: { desc?: string; actions: string[] }
+  ): Promise<unknown> {
+    return http.put(
+      `/api/v1/policy/roles/${encodeURIComponent(name)}?${nsQuery(projectName)}`,
+      { ...payload, name },
+      { skipErrorHandler: true }
+    );
+  },
+
   /** 删除项目角色。DELETE /api/v1/policy/roles/:name?namespace= */
   async deleteRole(projectName: string, name: string): Promise<unknown> {
     return http.delete(

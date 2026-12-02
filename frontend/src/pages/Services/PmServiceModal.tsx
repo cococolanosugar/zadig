@@ -14,12 +14,15 @@ import {
   Tag,
   Row,
   Col,
+  Tabs,
+  Spin,
 } from 'antd';
 import {
   PlusOutlined,
   DeleteOutlined,
   HeartOutlined,
   CheckCircleOutlined,
+  CloudUploadOutlined,
 } from '@ant-design/icons';
 import { feedback } from '../../utils/feedback';
 import {
@@ -29,6 +32,7 @@ import {
   PmServiceTemplate,
   PmServiceBuildObject,
 } from '../../api/service';
+import http from '../../api/client';
 
 const { Text } = Typography;
 
@@ -56,10 +60,36 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [updatingHealthCheck, setUpdatingHealthCheck] = useState(false);
   const [enableHealthCheck, setEnableHealthCheck] = useState(false);
+  const [activeTab, setActiveTab] = useState<'basic' | 'deploy'>('basic');
+  const [deployLoading, setDeployLoading] = useState(false);
+  const [hasExistingDeploy, setHasExistingDeploy] = useState(false);
+  const [deployConfigRaw, setDeployConfigRaw] = useState<Record<string, unknown> | null>(null);
+  const [hostOptions, setHostOptions] = useState<Array<{ label: string; value: string }>>([]);
 
-  // 初始化表单
+  // 初始化表单并加载部署配置 (GET /api/aslan/build/deploy/:serviceName-deploy)
   useEffect(() => {
     if (open) {
+      setActiveTab('basic');
+      setHasExistingDeploy(false);
+      setDeployConfigRaw(null);
+
+      // 加载项目关联主机列表 (privateKey)
+      http
+        .get<Array<{ id?: string; name?: string; ip?: string }>>(
+          `/api/aslan/system/privateKey?projectName=${encodeURIComponent(projectName)}`,
+          { skipErrorHandler: true }
+        )
+        .then((hosts) => {
+          const list = Array.isArray(hosts) ? hosts : [];
+          setHostOptions(
+            list.map((h) => ({
+              label: `${h.name || h.id} (${h.ip || '-'})`,
+              value: String(h.id || h.name || ''),
+            }))
+          );
+        })
+        .catch(() => setHostOptions([]));
+
       if (isEdit && serviceDetail) {
         const detail = serviceDetail as unknown as PmServiceTemplate;
         const checks = detail.health_checks || [];
@@ -70,6 +100,11 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
           start_cmd: detail.start_cmd || '',
           stop_cmd: detail.stop_cmd || '',
           restart_cmd: detail.restart_cmd || '',
+          deploy_infrastructure: 'vm',
+          deploy_artifact_type: 'file',
+          deploy_sshs: [],
+          deploy_scripts: '#!/bin/bash\nset -ex\n# 在此处编写主机部署脚本\n',
+          deploy_envs: [],
           health_checks: checks.length > 0 ? checks : [
             {
               protocol: 'http',
@@ -82,6 +117,30 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
             },
           ],
         });
+
+        const targetSvcName = serviceName || detail.service_name;
+        if (targetSvcName) {
+          setDeployLoading(true);
+          serviceApi
+            .getVmServiceDeploy(`${targetSvcName}-deploy`, projectName)
+            .then((dep) => {
+              if (dep && dep.name) {
+                setHasExistingDeploy(true);
+                setDeployConfigRaw(dep);
+                form.setFieldsValue({
+                  deploy_infrastructure: dep.infrastructure || 'vm',
+                  deploy_artifact_type: dep.artifact_type || 'file',
+                  deploy_sshs: Array.isArray(dep.sshs) ? dep.sshs : [],
+                  deploy_scripts: dep.scripts || '#!/bin/bash\nset -ex\n',
+                  deploy_envs: Array.isArray(dep.pre_deploy?.envs) ? dep.pre_deploy.envs : [],
+                });
+              }
+            })
+            .catch(() => {
+              setHasExistingDeploy(false);
+            })
+            .finally(() => setDeployLoading(false));
+        }
       } else {
         setEnableHealthCheck(false);
         form.resetFields();
@@ -90,6 +149,11 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
           start_cmd: '# 启动命令示例\n# systemctl start my-app',
           stop_cmd: '# 停止命令示例\n# systemctl stop my-app',
           restart_cmd: '# 重启命令示例\n# systemctl restart my-app',
+          deploy_infrastructure: 'vm',
+          deploy_artifact_type: 'file',
+          deploy_sshs: [],
+          deploy_scripts: '#!/bin/bash\nset -ex\n# 在此处编写主机部署脚本\n',
+          deploy_envs: [],
           health_checks: [
             {
               protocol: 'http',
@@ -104,7 +168,7 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
         });
       }
     }
-  }, [open, isEdit, serviceDetail, form]);
+  }, [open, isEdit, serviceName, serviceDetail, projectName, form]);
 
   // 全量提交创建或更新 PM 服务
   const handleSaveAll = async () => {
@@ -141,11 +205,42 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
 
       if (isEdit) {
         await serviceApi.updatePmService(projectName, payload);
-        feedback.message.success(`主机服务 ${pmTemplate.service_name} 更新成功`);
       } else {
         await serviceApi.createPmService(projectName, payload);
-        feedback.message.success(`主机服务 ${pmTemplate.service_name} 创建成功`);
       }
+
+      // 同步保存主机服务部署配置 (/api/aslan/build/deploy)
+      const svcName = pmTemplate.service_name;
+      const hasDeployValues =
+        (Array.isArray(values.deploy_sshs) && values.deploy_sshs.length > 0) ||
+        Boolean(values.deploy_scripts && String(values.deploy_scripts).trim()) ||
+        hasExistingDeploy;
+      if (hasDeployValues) {
+        const deployPayload = {
+          ...(deployConfigRaw || {}),
+          name: `${svcName}-deploy`,
+          service_name: svcName,
+          project_name: projectName,
+          infrastructure: values.deploy_infrastructure || 'vm',
+          artifact_type: values.deploy_artifact_type || 'file',
+          script_type: 'shell',
+          scripts: values.deploy_scripts || '',
+          sshs: Array.isArray(values.deploy_sshs) ? values.deploy_sshs : [],
+          type: 'local',
+          pre_deploy: {
+            ...((deployConfigRaw?.pre_deploy as Record<string, unknown>) || {
+              build_os: 'focal',
+              installs: [],
+            }),
+            envs: Array.isArray(values.deploy_envs) ? values.deploy_envs : [],
+          },
+        };
+        await serviceApi.saveVmServiceDeploy(projectName, deployPayload, hasExistingDeploy);
+      }
+
+      feedback.message.success(
+        isEdit ? `主机服务 ${pmTemplate.service_name} 更新成功` : `主机服务 ${pmTemplate.service_name} 创建成功`
+      );
 
       onSuccess(pmTemplate.service_name);
       onClose();
@@ -230,8 +325,18 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
         </Space>
       }
     >
-      <Form form={form} layout="vertical" style={{ marginTop: 12 }}>
-        {/* 基本信息 */}
+      <Form form={form} layout="vertical" style={{ marginTop: 8 }}>
+        <Tabs
+          activeKey={activeTab}
+          onChange={(k) => setActiveTab(k as 'basic' | 'deploy')}
+          items={[
+            {
+              key: 'basic',
+              label: '服务与健康检查',
+              forceRender: true,
+              children: (
+                <>
+                  {/* 基本信息 */}
         <Card
           variant="borderless"
           title="基本信息"
@@ -469,6 +574,72 @@ export const PmServiceModal: React.FC<PmServiceModalProps> = ({
             </Text>
           )}
         </Card>
+                </>
+              ),
+            },
+            {
+              key: 'deploy',
+              forceRender: true,
+              label: (
+                <span>
+                  <CloudUploadOutlined /> 部署配置
+                </span>
+              ),
+              children: (
+                <Spin spinning={deployLoading}>
+                  <Card
+                    variant="borderless"
+                    title="主机部署模块配置"
+                    size="small"
+                    style={{ background: '#fafafa', marginBottom: 16, borderRadius: 8 }}
+                  >
+                    <Row gutter={16}>
+                      <Col span={12}>
+                        <Form.Item name="deploy_infrastructure" label="部署执行环境">
+                          <Select
+                            options={[
+                              { value: 'vm', label: '物理机 / 主机直连 (VM)' },
+                              { value: 'kubernetes', label: 'Kubernetes 容器调度' },
+                            ]}
+                          />
+                        </Form.Item>
+                      </Col>
+                      <Col span={12}>
+                        <Form.Item name="deploy_artifact_type" label="部署交付物类型">
+                          <Select
+                            options={[
+                              { value: 'file', label: '文件 / 压缩包 (file)' },
+                              { value: 'image', label: '容器镜像 (image)' },
+                            ]}
+                          />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                    <Form.Item name="deploy_sshs" label="目标部署主机 (SSH)">
+                      <Select
+                        mode="multiple"
+                        allowClear
+                        placeholder="选择目标部署主机（不选则在工作流运行时指定）"
+                        options={hostOptions}
+                      />
+                    </Form.Item>
+                    <Form.Item
+                      name="deploy_scripts"
+                      label="部署执行脚本 (Shell)"
+                      tooltip="对应后端 Deploy 对象的 scripts，工作流触发 zadig-vm-deploy 时自动执行"
+                    >
+                      <Input.TextArea
+                        rows={7}
+                        style={{ fontFamily: 'monospace', fontSize: 12 }}
+                        placeholder="#!/bin/bash\nset -ex"
+                      />
+                    </Form.Item>
+                  </Card>
+                </Spin>
+              ),
+            },
+          ]}
+        />
       </Form>
     </Modal>
   );

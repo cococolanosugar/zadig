@@ -18,6 +18,7 @@ import {
   Alert,
   Tooltip,
   Divider,
+  AutoComplete,
 } from 'antd';
 import {
   FolderOutlined,
@@ -80,6 +81,7 @@ export const HelmServiceDrawer: React.FC<HelmServiceDrawerProps> = ({
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
+  const [chartVersions, setChartVersions] = useState<Array<{ label: string; value: string }>>([]);
   const [createForm] = Form.useForm();
 
   const [bulkModalOpen, setBulkModalOpen] = useState(false);
@@ -751,10 +753,28 @@ export const HelmServiceDrawer: React.FC<HelmServiceDrawerProps> = ({
                       <Input placeholder="例如: my-helm-repo" />
                     </Form.Item>
                     <Form.Item name="chartName" label="Chart 名称" rules={[{ required: true, message: '请输入 Chart 名称' }]}>
-                      <Input placeholder="例如: redis" />
+                      <Input
+                        placeholder="例如: redis"
+                        onBlur={() => {
+                          const repoName = createForm.getFieldValue('chartRepoName');
+                          const cName = createForm.getFieldValue('chartName');
+                          if (repoName && cName && projectName) {
+                            serviceApi
+                              .getHarborChartVersions(repoName, cName, projectName)
+                              .then((vers) => {
+                                const opts = (Array.isArray(vers) ? vers : [])
+                                  .map((v: any) => (typeof v === 'string' ? v : String(v?.version || v?.name || '')))
+                                  .filter(Boolean)
+                                  .map((ver) => ({ label: ver, value: ver }));
+                                setChartVersions(opts);
+                              })
+                              .catch(() => setChartVersions([]));
+                          }
+                        }}
+                      />
                     </Form.Item>
                     <Form.Item name="chartVersion" label="Chart 版本" rules={[{ required: true, message: '请输入 Chart 版本' }]}>
-                      <Input placeholder="例如: 17.3.1" />
+                      <AutoComplete options={chartVersions} placeholder="选择或输入版本，例如: 17.3.1" />
                     </Form.Item>
                   </>
                 );

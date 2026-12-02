@@ -35,8 +35,13 @@ export type JobType =
   | 'jira'
   | 'meego-transition'
   | 'tapd'
+  | 'pingcode'
   | 'nacos'
   | 'apollo'
+  | 'dms'
+  | 'apisix'
+  | 'ai-task'
+  | 'ai-release-specialist'
   | 'grafana'
   | 'blueking'
   | 'guanceyun-check'
@@ -427,12 +432,18 @@ export const workflowApi = {
     pageSize?: number;
     projectName?: string;
     workflow_name?: string;
+    queryType?: string;
+    filters?: string;
+    jobName?: string;
   }): Promise<ListWorkflowTaskResponse> {
     const queryParams: Record<string, unknown> = {};
     if (params?.pageNum !== undefined) queryParams.page_num = params.pageNum;
     if (params?.pageSize !== undefined) queryParams.page_size = params.pageSize;
     if (params?.projectName) queryParams.projectName = params.projectName;
     if (params?.workflow_name) queryParams.workflow_name = params.workflow_name;
+    if (params?.queryType) queryParams.queryType = params.queryType;
+    if (params?.filters) queryParams.filters = params.filters;
+    if (params?.jobName) queryParams.jobName = params.jobName;
     const res = await http.get<ListWorkflowTaskResponse>('/api/aslan/workflow/v4/workflowtask', {
       params: queryParams,
       skipErrorHandler: true,
@@ -1019,7 +1030,7 @@ export const workflowApi = {
    * (pkg/microservice/aslan/core/workflow/handler/router.go:69)
    */
   getWorkflowTaskCustomFields(workflowName: string, projectName: string) {
-    return http.get<string[]>(
+    return http.get<Record<string, unknown>>(
       `/api/aslan/workflow/v4/workflowtask/${encodeURIComponent(workflowName)}/field?projectName=${encodeURIComponent(projectName)}`,
       { skipErrorHandler: true }
     );
@@ -1302,6 +1313,14 @@ export const workflowApi = {
   },
 
   /**
+   * 更新构建服务组件与目标模块关联
+   * POST /api/aslan/build/build/targets?projectName=
+   */
+  async updateBuildTargets(projectName: string, payload: { name: string; targets: Array<{ service_name: string; service_module: string }> }): Promise<any> {
+    return http.post(`/api/aslan/build/build/targets?projectName=${encodeURIComponent(projectName)}`, payload);
+  },
+
+  /**
    * 获取 Picket 权限下所有工作流
    * GET /api/v1/picket/workflows/all?projectName=
    */
@@ -1347,10 +1366,11 @@ export const workflowApi = {
 
   /**
    * 渲染 MSE 服务 YAML
-   * POST /api/aslan/workflow/v4/mse/render
+   * POST /api/aslan/workflow/v4/mse/render?projectName=
    */
-  async renderMseServiceYaml(payload: unknown): Promise<{ yaml: string }> {
-    return http.post('/api/aslan/workflow/v4/mse/render', payload, { skipErrorHandler: true });
+  async renderMseServiceYaml(payload: unknown, projectName?: string): Promise<{ yaml: string }> {
+    const q = projectName ? `?projectName=${encodeURIComponent(projectName)}` : '';
+    return http.post(`/api/aslan/workflow/v4/mse/render${q}`, payload, { skipErrorHandler: true });
   },
 
   /**
@@ -1358,11 +1378,12 @@ export const workflowApi = {
    * GET /api/aslan/workflow/v4/mse/offline?grayTag=&envName=&projectName=
    */
   async getMseOfflineResources(grayTag: string, envName: string, projectName: string): Promise<string[]> {
-    const res = await http.get<string[]>(
+    const res = await http.get<string[] | { services?: string[] }>(
       `/api/aslan/workflow/v4/mse/offline?grayTag=${encodeURIComponent(grayTag)}&envName=${encodeURIComponent(envName)}&projectName=${encodeURIComponent(projectName)}`,
       { skipErrorHandler: true }
     );
-    return Array.isArray(res) ? res : [];
+    if (Array.isArray(res)) return res;
+    return Array.isArray(res?.services) ? res.services : [];
   },
 
   /**
@@ -1370,21 +1391,32 @@ export const workflowApi = {
    * GET /api/aslan/workflow/v4/mse/:envName/tag?projectName=
    */
   async getMseTagsInEnv(envName: string, projectName: string): Promise<string[]> {
-    const res = await http.get<string[]>(
+    const res = await http.get<string[] | { tags?: string[] }>(
       `/api/aslan/workflow/v4/mse/${encodeURIComponent(envName)}/tag?projectName=${encodeURIComponent(projectName)}`,
       { skipErrorHandler: true }
     );
-    return Array.isArray(res) ? res : [];
+    if (Array.isArray(res)) return res;
+    return Array.isArray(res?.tags) ? res.tags : [];
   },
 
   /**
    * 工作流任务历史高级过滤器列表
-   * GET /api/aslan/workflow/v4/workflowtask/filter/workflow/:name
+   * GET /api/aslan/workflow/v4/workflowtask/filter/workflow/:name?projectName=&queryType=&jobName=
    */
-  async getWorkflowTaskFilters(workflowName: string): Promise<unknown> {
-    return http.get(`/api/aslan/workflow/v4/workflowtask/filter/workflow/${encodeURIComponent(workflowName)}`, {
-      skipErrorHandler: true,
-    });
+  async getWorkflowTaskFilters(
+    workflowName: string,
+    params?: { projectName?: string; queryType?: string; jobName?: string }
+  ): Promise<Array<{ name?: string; key: string }>> {
+    const q = new URLSearchParams();
+    if (params?.projectName) q.set('projectName', params.projectName);
+    if (params?.queryType) q.set('queryType', params.queryType);
+    if (params?.jobName) q.set('jobName', params.jobName);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    const res = await http.get<Array<{ name?: string; key: string }>>(
+      `/api/aslan/workflow/v4/workflowtask/filter/workflow/${encodeURIComponent(workflowName)}${qs}`,
+      { skipErrorHandler: true }
+    );
+    return Array.isArray(res) ? res : [];
   },
 
   /**
@@ -1427,6 +1459,100 @@ export const workflowApi = {
     return http.post(`/api/aslan/workflow/v4/auto?projectName=${encodeURIComponent(projectName)}`, { env_name: envName }, {
       skipErrorHandler: true,
     });
+  },
+
+  /**
+   * 获取工作流 Git Webhook 触发器列表
+   * GET /api/aslan/workflow/v4/webhook?workflowName=
+   */
+  async listGitWebhooks(workflowName: string): Promise<any[]> {
+    const res = await http.get<any[]>(`/api/aslan/workflow/v4/webhook?workflowName=${encodeURIComponent(workflowName)}`, {
+      skipErrorHandler: true,
+    });
+    return Array.isArray(res) ? res : [];
+  },
+
+  /**
+   * 创建工作流 Git Webhook 触发器
+   * POST /api/aslan/workflow/v4/webhook/:workflowName
+   */
+  async createGitWebhook(workflowName: string, payload: unknown): Promise<unknown> {
+    return http.post(`/api/aslan/workflow/v4/webhook/${encodeURIComponent(workflowName)}`, payload);
+  },
+
+  /**
+   * 更新工作流 Git Webhook 触发器
+   * PUT /api/aslan/workflow/v4/webhook/:workflowName
+   */
+  async updateGitWebhook(workflowName: string, payload: unknown): Promise<unknown> {
+    return http.put(`/api/aslan/workflow/v4/webhook/${encodeURIComponent(workflowName)}`, payload);
+  },
+
+  /**
+   * 删除工作流 Git Webhook 触发器
+   * DELETE /api/aslan/workflow/v4/webhook/:workflowName/trigger/:triggerName
+   */
+  async deleteGitWebhook(workflowName: string, triggerName: string): Promise<unknown> {
+    return http.delete(`/api/aslan/workflow/v4/webhook/${encodeURIComponent(workflowName)}/trigger/${encodeURIComponent(triggerName)}`);
+  },
+
+  /**
+   * 获取工作流定时调度 Cron 触发器列表
+   * GET /api/aslan/workflow/v4/cron?workflowName=
+   */
+  async listCronTriggers(workflowName: string): Promise<any[]> {
+    const res = await http.get<any[]>(`/api/aslan/workflow/v4/cron?workflowName=${encodeURIComponent(workflowName)}`, {
+      skipErrorHandler: true,
+    });
+    return Array.isArray(res) ? res : [];
+  },
+
+  /**
+   * 创建工作流定时调度 Cron 触发器
+   * POST /api/aslan/workflow/v4/cron/:workflowName
+   */
+  async createCronTrigger(workflowName: string, payload: unknown): Promise<unknown> {
+    return http.post(`/api/aslan/workflow/v4/cron/${encodeURIComponent(workflowName)}`, payload);
+  },
+
+  /**
+   * 更新工作流定时调度 Cron 触发器
+   * PUT /api/aslan/workflow/v4/cron
+   */
+  async updateCronTrigger(payload: unknown): Promise<unknown> {
+    return http.put('/api/aslan/workflow/v4/cron', payload);
+  },
+
+  /**
+   * 删除工作流定时调度 Cron 触发器
+   * DELETE /api/aslan/workflow/v4/cron/:workflowName/trigger/:cronID
+   */
+  async deleteCronTrigger(workflowName: string, cronID: string): Promise<unknown> {
+    return http.delete(`/api/aslan/workflow/v4/cron/${encodeURIComponent(workflowName)}/trigger/${encodeURIComponent(cronID)}`);
+  },
+
+  /**
+   * 获取工作流节点产物变量 (Output)
+   * POST /api/aslan/workflow/v4/output/:jobName?currentJobInput=
+   */
+  async getWorkflowGlobalVars(jobName: string, workflowPayload: unknown, currentJobInput = false): Promise<any> {
+    return http.post(
+      `/api/aslan/workflow/v4/output/${encodeURIComponent(jobName)}?currentJobInput=${currentJobInput}`,
+      workflowPayload,
+      { skipErrorHandler: true }
+    );
+  },
+
+  /**
+   * 获取工作流可选代码仓库索引 (Repo)
+   * POST /api/aslan/workflow/v4/repo/:jobName
+   */
+  async getWorkflowRepoIndex(jobName: string, workflowPayload: unknown): Promise<any> {
+    return http.post(
+      `/api/aslan/workflow/v4/repo/${encodeURIComponent(jobName)}`,
+      workflowPayload,
+      { skipErrorHandler: true }
+    );
   },
 };
 

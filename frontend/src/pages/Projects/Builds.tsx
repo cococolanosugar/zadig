@@ -284,9 +284,21 @@ export const BuildsPage: React.FC = () => {
 
       if (editingBuild) {
         await http.put('/api/aslan/build/build', payload);
+        if (Array.isArray(payload.targets) && projectName) {
+          await workflowApi.updateBuildTargets(projectName, {
+            name: values.name,
+            targets: payload.targets as Array<{ service_name: string; service_module: string }>,
+          }).catch(() => null);
+        }
         feedback.message.success(`构建配置 [${values.name}] 更新成功`);
       } else {
         await http.post(`/api/aslan/build/build?projectName=${projectName}`, payload);
+        if (Array.isArray(payload.targets) && projectName) {
+          await workflowApi.updateBuildTargets(projectName, {
+            name: values.name,
+            targets: payload.targets as Array<{ service_name: string; service_module: string }>,
+          }).catch(() => null);
+        }
         feedback.message.success(`构建配置 [${values.name}] 创建成功`);
       }
 

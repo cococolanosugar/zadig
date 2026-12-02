@@ -24,7 +24,7 @@ import {
   ArrowRightOutlined,
   CheckOutlined,
 } from '@ant-design/icons';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import http from '../../api/client';
 import { feedback } from '../../utils/feedback';
 
@@ -42,6 +42,8 @@ export const ProjectWizardPage: React.FC = () => {
     step?: string;
   }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const queryCreateEnvType = searchParams.get('create_env_type') || 'system';
 
   const getInitialStep = () => {
     if (!routeStep) return 0;
@@ -314,7 +316,7 @@ spec:
                     ? 'cloud_host'
                     : 'kubernetes',
                 deploy_type: values.deploy_type === 'helm' ? 'helm' : 'k8s',
-                create_env_type: 'system',
+                create_env_type: queryCreateEnvType,
               },
             },
             { skipErrorHandler: true }
@@ -334,10 +336,16 @@ spec:
         // 非原生 K8s 项目：后端仅对 K8s 原生支持在此向导步骤生成默认 Deployment YAML 服务与环境；
         // Helm 与 PM 主机项目已完成基础工程创建，直接导航至项目详情以便用户在专有抽屉中配置。
         if (values.deploy_type !== 'k8s') {
+          const typeLabelMap: Record<string, string> = {
+            helm: 'Helm Chart 服务',
+            host: 'PM 主机服务',
+            pm: 'PM 主机服务',
+            external: 'K8s 托管集群与服务',
+            app: '应用/通用服务',
+          };
+          const label = typeLabelMap[values.deploy_type] || `${values.deploy_type} 服务`;
           feedback.message.success(
-            `项目 [${values.project_key || values.project_name}] 基础工程创建成功！请前往项目详情页配置 ${
-              values.deploy_type === 'helm' ? 'Helm Chart 服务' : 'PM 主机服务'
-            }。`
+            `项目 [${values.project_key || values.project_name}] 基础工程创建成功！请前往项目详情页配置 ${label}。`
           );
           navigate(`/v1/projects/detail/${values.project_name}/detail`);
           return;

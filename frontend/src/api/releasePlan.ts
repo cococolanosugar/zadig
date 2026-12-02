@@ -20,6 +20,7 @@ export interface ReleasePlanItem {
   status?: 'planning' | 'executing' | 'success' | 'failed' | 'wait_for_approval' | string;
   start_time?: number | string;
   end_time?: number | string;
+  schedule_execute_time?: number;
   release_time?: string;
   created_at?: number | string;
   updated_at?: number | string;
@@ -112,13 +113,42 @@ export const releasePlanApi = {
   },
 
   /**
-   * 定时/预约执行发布计划
-   * POST /api/aslan/release_plan/v1/:id/schedule_execute
+   * 定时/预约执行发布计划（传 0 表示取消定时执行）
+   * PUT /api/aslan/release_plan/v1/:id (verb: update_schedule_execute_time)
    */
-  async scheduleExecuteReleasePlan(id: string, executeTime: number): Promise<any> {
-    return http.post(`/api/aslan/release_plan/v1/${encodeURIComponent(id)}/schedule_execute`, {
-      schedule_execute_time: executeTime,
+  async scheduleExecuteReleasePlan(
+    id: string,
+    executeTime: number,
+    startTime = 0,
+    endTime = 0
+  ): Promise<any> {
+    return http.put(`/api/aslan/release_plan/v1/${encodeURIComponent(id)}`, {
+      verb: 'update_schedule_execute_time',
+      spec: {
+        start_time: startTime,
+        end_time: endTime,
+        schedule_execute_time: executeTime,
+      },
     });
+  },
+
+  /**
+   * 获取当前协同编辑在线成员快照
+   * GET /api/aslan/release_plan/v1/:id/collaboration/editors
+   */
+  async getCollaborationEditors(id: string): Promise<{ groups?: Array<{ section_name?: string; section_key?: string; editors?: Array<{ user_name?: string; account?: string }> }> }> {
+    return http.get(`/api/aslan/release_plan/v1/${encodeURIComponent(id)}/collaboration/editors`, {
+      skipErrorHandler: true,
+    });
+  },
+
+  /**
+   * 构造协同编辑 WebSocket 地址
+   */
+  getCollaborationWsUrl(id: string, token?: string): string {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const q = token ? `?token=${encodeURIComponent(token)}` : '';
+    return `${proto}//${window.location.host}/api/aslan/release_plan/v1/${encodeURIComponent(id)}/collaboration/ws${q}`;
   },
 
   /**
@@ -137,5 +167,17 @@ export interface ReleasePlanHookSettings {
   hook_secret: string;
   hook_events: string[];
 }
+
+/** Zadig 官方发布计划 4 大标准预设阶段 (Chunk 84) */
+export const STANDARD_RELEASE_PLAN_PRESET_JOBS: Array<{
+  name: string;
+  type: 'text' | 'workflow';
+  spec: { content?: string; remark?: string };
+}> = [
+  { name: '中间件变更', type: 'text', spec: { content: '', remark: '' } },
+  { name: '服务变更', type: 'workflow', spec: {} },
+  { name: '发布验证', type: 'text', spec: { content: '', remark: '' } },
+  { name: '回滚策略', type: 'text', spec: { content: '', remark: '' } },
+];
 
 export default releasePlanApi;

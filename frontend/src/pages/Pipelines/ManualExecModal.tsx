@@ -9,6 +9,7 @@ import {
   Tabs,
   Form,
   Input,
+  Select,
   Tag,
   Divider,
 } from 'antd';
@@ -255,6 +256,80 @@ export const ManualExecModal: React.FC<ManualExecModalProps> = ({
                           />
                         </Form.Item>
                       )}
+
+                      {jobType === 'jenkins' && (() => {
+                        const jenkinsJob = (spec.job as {
+                          job_name?: string;
+                          parameters?: Array<{ name: string; value?: unknown; type?: string; choices?: string[]; description?: string }>;
+                        }) || {};
+                        const jenkinsId = String(spec.id || spec.jenkins_id || '');
+                        const jenkinsParams = Array.isArray(jenkinsJob.parameters) ? jenkinsJob.parameters : [];
+                        return (
+                          <div style={{ marginBottom: 12 }}>
+                            <Form.Item label="Jenkins 构建任务">
+                              <Space orientation="horizontal" style={{ width: '100%' }}>
+                                <Input value={jenkinsJob.job_name || '-'} disabled style={{ width: 280 }} />
+                                {jenkinsId && jenkinsJob.job_name && (
+                                  <Button
+                                    size="small"
+                                    onClick={async () => {
+                                      try {
+                                        const latest = await workflowApi.getJenkinsJobParams(jenkinsId, jenkinsJob.job_name || '');
+                                        const merged = (Array.isArray(latest) ? latest : []).map((p) => {
+                                          const prev = jenkinsParams.find((old) => old.name === p.name);
+                                          return {
+                                            name: p.name,
+                                            type: p.type,
+                                            value: prev?.value ?? p.default_value ?? '',
+                                            choices: p.choices,
+                                            description: p.desc,
+                                          };
+                                        });
+                                        handleUpdateJobSpec(idx, 'job', { ...jenkinsJob, parameters: merged });
+                                        feedback.message.success('已同步 Jenkins 最新参数定义');
+                                      } catch {
+                                        feedback.message.warning('同步 Jenkins 参数失败');
+                                      }
+                                    }}
+                                  >
+                                    同步 Jenkins 参数
+                                  </Button>
+                                )}
+                              </Space>
+                            </Form.Item>
+                            {jenkinsParams.map((param, pIdx) => (
+                              <Form.Item
+                                key={param.name || pIdx}
+                                label={param.name}
+                                extra={param.description}
+                                style={{ marginBottom: 10 }}
+                              >
+                                {Array.isArray(param.choices) && param.choices.length > 0 ? (
+                                  <Select
+                                    value={String(param.value ?? '')}
+                                    options={param.choices.map((c) => ({ label: c, value: c }))}
+                                    onChange={(val) => {
+                                      const nextParams = [...jenkinsParams];
+                                      nextParams[pIdx] = { ...nextParams[pIdx], value: val };
+                                      handleUpdateJobSpec(idx, 'job', { ...jenkinsJob, parameters: nextParams });
+                                    }}
+                                  />
+                                ) : (
+                                  <Input
+                                    value={String(param.value ?? '')}
+                                    onChange={(e) => {
+                                      const nextParams = [...jenkinsParams];
+                                      nextParams[pIdx] = { ...nextParams[pIdx], value: e.target.value };
+                                      handleUpdateJobSpec(idx, 'job', { ...jenkinsJob, parameters: nextParams });
+                                    }}
+                                    placeholder={`输入参数 ${param.name} 值`}
+                                  />
+                                )}
+                              </Form.Item>
+                            ))}
+                          </div>
+                        );
+                      })()}
 
                       {/* 变量覆盖或 JSON 扩展字段编辑 */}
                       <Form.Item label="高级参数 Spec (JSON 格式查看/微调)">

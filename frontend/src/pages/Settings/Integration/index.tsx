@@ -25,6 +25,7 @@ import {
   ThunderboltOutlined,
   DashboardOutlined,
   CloudOutlined,
+  CloudServerOutlined,
   ApiOutlined,
   ArrowLeftOutlined,
   PlusOutlined,
@@ -115,11 +116,21 @@ const INTEGRATION_LIST: IntegrationMeta[] = [
   {
     key: 'ai',
     name: 'AI 模型',
-    desc: '大语言模型服务接入，支持接入 LLM 模型（如 OpenAI、通义千问等）',
+    desc: '大语言模型服务接入，支持接入火山方舟 Ark、阿里云百炼、华为云 ModelArts、OpenAI、DeepSeek 等 LLM 模型',
     link: '/v1/system/integration/ai',
     icon: <RobotOutlined style={{ fontSize: 30, color: '#0066ff' }} />,
     apiEndpoint: '/api/aslan/system/llm/integration',
-    supportVendors: ['OpenAI', '通义千问 Qwen', 'DeepSeek', 'Azure OpenAI', 'Ollama (本地)'],
+    supportVendors: [
+      '火山方舟 Ark',
+      '阿里云百炼 Bailian',
+      '华为云 ModelArts Studio',
+      'OpenAI',
+      '通义千问 Qwen',
+      'DeepSeek',
+      'Azure OpenAI',
+      'Ollama (本地)',
+      '其他 (OpenAI 兼容)',
+    ],
   },
   {
     key: 'ci',
@@ -177,6 +188,16 @@ const INTEGRATION_LIST: IntegrationMeta[] = [
     supportVendors: ['阿里云 SAE', '阿里云 DMS', '腾讯云 TKE'],
   },
   {
+    key: 'helm',
+    name: 'Helm 仓库',
+    desc: 'Helm Chart 镜像与仓库接入，支持 ChartMuseum、Harbor、Nexus 等',
+    link: '/v1/system/integration/helm',
+    icon: <CloudServerOutlined style={{ fontSize: 30, color: '#0066ff' }} />,
+    apiEndpoint: '/api/aslan/system/helm',
+    needsEncryptedKey: true,
+    supportVendors: ['ChartMuseum', 'Harbor', 'Nexus', 'JFrog Artifactory'],
+  },
+  {
     key: 'external',
     name: '其他系统',
     desc: '自定义外部 API 集成，支持工作流调用任意第三方系统接口',
@@ -190,7 +211,10 @@ const INTEGRATION_LIST: IntegrationMeta[] = [
 
 export const SystemIntegrationPage: React.FC = () => {
   const [searchParams] = useSearchParams();
-  const { category: routeCategory } = useParams<{ category?: string }>();
+  const { category: routeCategory, projectName } = useParams<{
+    category?: string;
+    projectName?: string;
+  }>();
   const navigate = useNavigate();
 
   // Active integration key: e.g. 'account', 'git', 'ai'
@@ -239,10 +263,19 @@ export const SystemIntegrationPage: React.FC = () => {
   }, [currentCategory, fetchItems]);
 
   const handleGoToDetail = (link: string) => {
+    if (projectName) {
+      const catKey = link.split('/').pop() || '';
+      navigate(`/v1/projects/detail/${encodeURIComponent(projectName)}/integration/${catKey}`);
+      return;
+    }
     navigate(link);
   };
 
   const handleBack = () => {
+    if (projectName) {
+      navigate(`/v1/projects/detail/${encodeURIComponent(projectName)}/integration`);
+      return;
+    }
     navigate('/v1/system/integration');
   };
 
@@ -400,20 +433,24 @@ export const SystemIntegrationPage: React.FC = () => {
         feedback.message.success('云服务凭据与权限验证成功！');
       } else if (currentCategory.key === 'ai') {
         // NEW-A1: 大语言模型 AI 凭据真实连通性握手校验 (POST /api/aslan/system/llm/integration/validate)
-        let provider = 'openai';
         const vendorStr = String(values.vendor || '').toLowerCase();
-        if (vendorStr.includes('通义千问') || vendorStr.includes('qwen')) provider = 'qwen';
+        let provider = 'other';
+        if (vendorStr.includes('火山') || vendorStr.includes('ark')) provider = 'ark';
+        else if (vendorStr.includes('百炼') || vendorStr.includes('bailian')) provider = 'bailian';
+        else if (vendorStr.includes('modelarts') || vendorStr.includes('maas')) provider = 'maas';
+        else if (vendorStr.includes('通义千问') || vendorStr.includes('qwen')) provider = 'qwen';
         else if (vendorStr.includes('deepseek')) provider = 'deepseek';
         else if (vendorStr.includes('azure')) provider = 'azure';
         else if (vendorStr.includes('ollama')) provider = 'ollama';
+        else if (vendorStr.includes('openai')) provider = 'openai';
 
         await settingsApi.validateLLMIntegration({
           name: values.name || 'test-ai',
           provider_name: values.provider_name || provider,
-          protocol: values.protocol || 'https',
-          token: values.token || values.api_key || '',
+          protocol: values.protocol || 'openai',
+          token: values.apiKey || values.token || '',
           base_url: values.base_url || values.url || '',
-          model: values.model || 'gpt-4o',
+          model: values.modelName || values.model || 'gpt-4o',
           enable_proxy: Boolean(values.enable_proxy),
           is_default: Boolean(values.is_default),
         });
@@ -480,6 +517,26 @@ export const SystemIntegrationPage: React.FC = () => {
           } : undefined,
         };
         await http.post('/api/aslan/system/configuration', payload);
+      } else if (currentCategory.key === 'ai') {
+        const vendorStr = String(values.vendor || '').toLowerCase();
+        let provider = 'other';
+        if (vendorStr.includes('火山') || vendorStr.includes('ark')) provider = 'ark';
+        else if (vendorStr.includes('百炼') || vendorStr.includes('bailian')) provider = 'bailian';
+        else if (vendorStr.includes('modelarts') || vendorStr.includes('maas')) provider = 'maas';
+        else if (vendorStr.includes('通义千问') || vendorStr.includes('qwen')) provider = 'qwen';
+        else if (vendorStr.includes('deepseek')) provider = 'deepseek';
+        else if (vendorStr.includes('azure')) provider = 'azure';
+        else if (vendorStr.includes('ollama')) provider = 'ollama';
+        else if (vendorStr.includes('openai')) provider = 'openai';
+        payload = {
+          ...values,
+          provider_name: values.provider_name || provider,
+          protocol: values.protocol || 'openai',
+          token: values.apiKey || values.token || '',
+          base_url: values.url || '',
+          model: values.modelName || 'gpt-4o',
+        };
+        await http.post(currentCategory.apiEndpoint, payload);
       } else {
         await http.post(currentCategory.apiEndpoint, values);
       }
@@ -506,6 +563,23 @@ export const SystemIntegrationPage: React.FC = () => {
     }
   };
 
+  const handleToggleDefaultAccount = async (record: IntegrationItem) => {
+    if (!currentCategory || currentCategory.key !== 'account') return;
+    const isDefault = Boolean((record as { is_default?: boolean }).is_default);
+    const targetLogin = isDefault ? 'local' : String(record.id);
+    try {
+      await settingsApi.setDefaultLogin(targetLogin);
+      feedback.message.success(
+        isDefault
+          ? `已取消 [${record.name}] 的默认账号系统设置`
+          : `已将 [${record.name}] 设为默认账号系统`
+      );
+      await fetchItems(currentCategory);
+    } catch (err: any) {
+      feedback.message.error(err?.response?.data?.message || err?.message || '设置默认账号系统失败');
+    }
+  };
+
   const columns: ColumnsType<IntegrationItem> = [
     {
       title: '集成名称',
@@ -518,6 +592,9 @@ export const SystemIntegrationPage: React.FC = () => {
               {text}
             </Text>
             <Tag color="blue">{record.type}</Tag>
+            {currentCategory?.key === 'account' && Boolean((record as { is_default?: boolean }).is_default) && (
+              <Tag color="gold">默认登录</Tag>
+            )}
           </Space>
           {record.description && (
             <Text type="secondary" style={{ fontSize: 12 }}>
@@ -570,40 +647,62 @@ export const SystemIntegrationPage: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
-      width: 160,
-      render: (_, record) => (
-        <Space size="middle">
-          <Button
-            type="link"
-            size="small"
-            icon={<ReloadOutlined />}
-            onClick={async () => {
-              if (!currentCategory) return;
-              feedback.message.loading(`正在测试 [${record.name}] 连通性...`, 1);
-              try {
-                // 后端无独立 /connection 端点；以分类列表 GET 可达作为健康检查
-                await http.get(currentCategory.apiEndpoint, { skipErrorHandler: true });
-                feedback.message.success(`[${record.name}] 服务连通性健康正常`);
-              } catch (err: any) {
-                feedback.message.error(err?.message || `[${record.name}] 连通性检测失败`);
-              }
-            }}
-          >
-            检测
-          </Button>
-          <Popconfirm
-            title="确认删除该集成配置？"
-            onConfirm={() => handleDeleteItem(record.id)}
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
-          >
-            <Button type="link" size="small" danger icon={<DeleteOutlined />}>
-              删除
+      width: currentCategory?.key === 'account' ? 240 : 160,
+      render: (_, record) => {
+        const isDefaultAccount = Boolean((record as { is_default?: boolean }).is_default);
+        return (
+          <Space size="middle">
+            {currentCategory?.key === 'account' && (
+              isDefaultAccount ? (
+                <Button type="link" size="small" onClick={() => handleToggleDefaultAccount(record)}>
+                  取消默认
+                </Button>
+              ) : (
+                <Popconfirm
+                  title={`确认将 [${record.name}] 设为默认账号系统？`}
+                  description="开启后访问登录页将优先使用该第三方认证方式登录"
+                  onConfirm={() => handleToggleDefaultAccount(record)}
+                  okText="设为默认"
+                  cancelText="取消"
+                >
+                  <Button type="link" size="small">
+                    设为默认
+                  </Button>
+                </Popconfirm>
+              )
+            )}
+            <Button
+              type="link"
+              size="small"
+              icon={<ReloadOutlined />}
+              onClick={async () => {
+                if (!currentCategory) return;
+                feedback.message.loading(`正在测试 [${record.name}] 连通性...`, 1);
+                try {
+                  // 后端无独立 /connection 端点；以分类列表 GET 可达作为健康检查
+                  await http.get(currentCategory.apiEndpoint, { skipErrorHandler: true });
+                  feedback.message.success(`[${record.name}] 服务连通性健康正常`);
+                } catch (err: any) {
+                  feedback.message.error(err?.message || `[${record.name}] 连通性检测失败`);
+                }
+              }}
+            >
+              检测
             </Button>
-          </Popconfirm>
-        </Space>
-      ),
+            <Popconfirm
+              title="确认删除该集成配置？"
+              onConfirm={() => handleDeleteItem(record.id)}
+              okText="删除"
+              cancelText="取消"
+              okButtonProps={{ danger: true }}
+            >
+              <Button type="link" size="small" danger icon={<DeleteOutlined />}>
+                删除
+              </Button>
+            </Popconfirm>
+          </Space>
+        );
+      },
     },
   ];
 
@@ -640,7 +739,7 @@ export const SystemIntegrationPage: React.FC = () => {
               </div>
             </Space>
           </div>
-          <CodeHostsPage />
+          <CodeHostsPage projectName={projectName} />
         </div>
       );
     }
@@ -764,7 +863,22 @@ export const SystemIntegrationPage: React.FC = () => {
               initialValue={currentCategory.supportVendors[0]}
               rules={[{ required: true }]}
             >
-              <Select>
+              <Select
+                onChange={(val: string) => {
+                  if (currentCategory.key === 'ai') {
+                    const presetUrls: Record<string, string> = {
+                      '火山方舟 Ark': 'https://ark.cn-beijing.volces.com/api/v3',
+                      '阿里云百炼 Bailian': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+                      '通义千问 Qwen': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+                      'OpenAI': 'https://api.openai.com/v1',
+                      'DeepSeek': 'https://api.deepseek.com/v1',
+                    };
+                    if (presetUrls[val]) {
+                      form.setFieldValue('url', presetUrls[val]);
+                    }
+                  }
+                }}
+              >
                 {currentCategory.supportVendors.map((v) => (
                   <Option key={v} value={v}>
                     {v}

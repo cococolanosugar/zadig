@@ -20,6 +20,9 @@ import {
   RollbackOutlined,
   ApartmentOutlined,
   ControlOutlined,
+  RobotOutlined,
+  ThunderboltOutlined,
+  ProjectOutlined,
 } from '@ant-design/icons';
 import type { JobType } from '../../api/workflow';
 
@@ -72,7 +75,18 @@ export const JobNode = memo(({ data }: { data: JobNodeData }) => {
       case 'freestyle':
         return <CodeOutlined style={{ color: '#722ed1' }} />;
       case 'sql':
+      case 'dms':
         return <DatabaseOutlined style={{ color: '#fa8c16' }} />;
+      case 'ai-task':
+      case 'ai-release-specialist':
+        return <RobotOutlined style={{ color: '#722ed1' }} />;
+      case 'apisix':
+        return <ThunderboltOutlined style={{ color: '#0066ff' }} />;
+      case 'pingcode':
+      case 'jira':
+      case 'meego-transition':
+      case 'tapd':
+        return <ProjectOutlined style={{ color: '#13c2c2' }} />;
       default:
         return <CheckCircleOutlined style={{ color: '#13c2c2' }} />;
     }

@@ -255,6 +255,7 @@ export const SystemConfigPage: React.FC = () => {
   const [existingHostSaved, setExistingHostSaved] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
+  const [deletingEmail, setDeletingEmail] = useState(false);
   // FULL-A-11: 业务发信人配置 (EmailService)
   const [emailServiceName, setEmailServiceName] = useState<string>('default');
   // FULL-A-12: 开放注册特性开关 (RegisterTrigger)
@@ -838,15 +839,20 @@ export const SystemConfigPage: React.FC = () => {
     try {
       const values = await repoForm.validateFields();
       setRepoSaving(true);
-      // 后端 UpsertUserPluginRepository 强校验 codehost_id 并现场 git clone（service/workflow/plugin_repo.go）
-      await workflowApi.upsertUserPluginRepo({
+      const repoPayload = {
         codehost_id: Number(values.codehost_id),
         repo_owner: values.repo_owner,
         repo_namespace: values.repo_namespace || values.repo_owner,
         repo_name: values.repo_name,
         repo_url: values.repo_url,
         branch: values.branch,
-      });
+      };
+      // 后端 UpsertUserPluginRepository / UpsertEnterprisePluginRepository 强校验 codehost_id 并现场 git clone
+      if (values.is_enterprise) {
+        await workflowApi.upsertEnterprisePluginRepo(repoPayload);
+      } else {
+        await workflowApi.upsertUserPluginRepo(repoPayload);
+      }
       feedback.message.success('插件仓库已保存（后端已同步拉取插件清单）');
       setRepoModalOpen(false);
       await reloadPluginRepos();
@@ -1173,6 +1179,25 @@ export const SystemConfigPage: React.FC = () => {
       feedback.message.error(msg);
     } finally {
       setTestingEmail(false);
+    }
+  };
+
+  const handleDeleteEmail = async () => {
+    setDeletingEmail(true);
+    try {
+      await Promise.all([emailApi.deleteEmailHost(), emailApi.deleteEmailService()]);
+      emailForm.resetFields();
+      emailForm.setFieldsValue({ port: 465, is_ssl: true });
+      setExistingHostSaved(false);
+      setEmailServiceName('default');
+      feedback.message.success('已清除邮箱服务器与发信配置');
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        '清除邮箱配置失败';
+      feedback.message.error(msg);
+    } finally {
+      setDeletingEmail(false);
     }
   };
 
@@ -1594,6 +1619,20 @@ export const SystemConfigPage: React.FC = () => {
                   <Button icon={<SendOutlined />} onClick={handleTestEmail} loading={testingEmail}>
                     验证 SMTP 连接
                   </Button>
+                  {existingHostSaved && (
+                    <Popconfirm
+                      title="确定清除邮箱服务器及发信配置？"
+                      description="清除后系统将不再发送邮件通知，需重新配置生效。"
+                      onConfirm={() => void handleDeleteEmail()}
+                      okText="确认清除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                    >
+                      <Button danger icon={<DeleteOutlined />} loading={deletingEmail}>
+                        清除邮箱配置
+                      </Button>
+                    </Popconfirm>
+                  )}
                 </Space>
               </Form.Item>
             </Form>
@@ -3721,6 +3760,14 @@ export const SystemConfigPage: React.FC = () => {
           </Row>
           <Form.Item name="repo_namespace" label="命名空间（可选，默认同所有者）">
             <Input placeholder="组织或个人空间名" />
+          </Form.Item>
+          <Form.Item
+            name="is_enterprise"
+            label="企业级插件仓库"
+            valuePropName="checked"
+            extra="开启后注册为全局企业级插件仓库 (/api/aslan/workflow/plugin/enterprise)"
+          >
+            <Switch />
           </Form.Item>
         </Form>
       </Modal>

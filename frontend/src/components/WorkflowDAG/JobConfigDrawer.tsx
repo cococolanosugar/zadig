@@ -28,6 +28,7 @@ import {
 } from '@ant-design/icons';
 import { workflowApi, type WorkflowJob } from '../../api/workflow';
 import { settingsApi } from '../../api/settings';
+import { bluekingApi } from '../../api/blueking';
 import { feedback } from '../../utils/feedback';
 import YamlEditor from '../Editor/YamlEditor';
 import http from '../../api/client';
@@ -86,6 +87,31 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
   const [pluginTemplates, setPluginTemplates] = useState<any[]>([]);
   const [selectedPluginTemplate, setSelectedPluginTemplate] = useState<any | null>(null);
   const [pluginLoading, setPluginLoading] = useState(false);
+  // SQL / Nacos / Apollo 下拉配置项
+  const [dbInstanceOptions, setDbInstanceOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [configServerOptions, setConfigServerOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [configNamespaceOptions, setConfigNamespaceOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [apolloAppOptions, setApolloAppOptions] = useState<Array<{ label: string; value: string }>>([]);
+  // AI Task / PingCode / DMS / APISIX / BlueKing 选项
+  const [aiTargetType, setAiTargetType] = useState<'model' | 'agent'>('model');
+  const [aiTargetOptions, setAiTargetOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [pingcodeConfigOptions, setPingcodeConfigOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [pingcodeProjectOptions, setPingcodeProjectOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [dmsIntegrationOptions, setDmsIntegrationOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [apisixGatewayOptions, setApisixGatewayOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [bluekingToolOptions, setBluekingToolOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [bluekingBizOptions, setBluekingBizOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [bluekingPlanOptions, setBluekingPlanOptions] = useState<Array<{ label: string; value: string }>>([]);
+  // Apollo / Nacos / PM / DMS / Grafana / IM 深度联动选项
+  const [apolloEnvOptions, setApolloEnvOptions] = useState<Array<{ label: string; value: string; env: string; cluster: string }>>([]);
+  const [apolloNamespaceOptions, setApolloNamespaceOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [fetchingNacosContent, setFetchingNacosContent] = useState(false);
+  const [pmProjectOptions, setPmProjectOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [dmsOrderOptions, setDmsOrderOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [grafanaToolOptions, setGrafanaToolOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [grafanaAlertOptions, setGrafanaAlertOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [imAppOptions, setImAppOptions] = useState<Array<{ label: string; value: string; type?: string }>>([]);
+  const [imMemberOptions, setImMemberOptions] = useState<Array<{ label: string; value: string }>>([]);
 
   const pluginKeyOf = (tpl: { name?: string; version?: string } | null | undefined) =>
     tpl ? `${tpl.name || ''}@@@${tpl.version || ''}` : '';
@@ -316,9 +342,44 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
         metrics_check_duration: Number(job.spec?.check_duration) || 60,
         // blueking
         blueking_tool_id: (job.spec?.tool_id as string) || '',
-        blueking_business_id: (job.spec?.business_id as string) || '',
-        blueking_template_id: (job.spec?.job_template_id as string) || '',
+        blueking_business_id: job.spec?.business_id != null ? String(job.spec.business_id) : '',
+        blueking_template_id:
+          (job.spec?.job_template_id as string) ||
+          (job.spec?.execution_plan_id != null ? String(job.spec.execution_plan_id) : ''),
+        // ai-task
+        ai_target_type: ((job.spec?.target_type as string) === 'agent' ? 'agent' : 'model'),
+        ai_target_id: (job.spec?.target_id as string) || '',
+        ai_prompt: (job.spec?.prompt as string) || '',
+        ai_require_manual_confirm: Boolean(job.spec?.require_manual_confirm),
+        ai_confirm_users: Array.isArray(job.spec?.confirm_users)
+          ? (job.spec.confirm_users as Array<{ user_id?: string }>).map((u) => u.user_id).filter(Boolean)
+          : [],
+        ai_timeout: Number(job.spec?.timeout) || 60,
+        // ai-release-specialist
+        ai_release_prompt_template: (job.spec?.prompt_template as string) || '',
+        ai_release_system_prompt: (job.spec?.system_prompt as string) || '',
+        // pingcode
+        pingcode_id: (job.spec?.pingcode_id as string) || '',
+        pingcode_source: ((job.spec?.source as string) || 'runtime'),
+        pingcode_project_id: (job.spec?.project_id as string) || '',
+        pingcode_project_name: (job.spec?.project_name as string) || '',
+        pingcode_board_id: (job.spec?.board_id as string) || '',
+        pingcode_sprint_id: (job.spec?.sprint_id as string) || '',
+        pingcode_workitem_type_id: (job.spec?.workitem_type_id as string) || '',
+        pingcode_workitem_state_ids: Array.isArray(job.spec?.workitem_state_ids)
+          ? (job.spec.workitem_state_ids as string[]).join(',')
+          : '',
+        // dms
+        dms_id: (job.spec?.id as string) || '',
+        dms_execute_mode: (job.spec?.execute_mode as string) || 'parallel',
+        dms_remark_template: (job.spec?.remark_template as string) || '',
+        // apisix
+        apisix_id: (job.spec?.apisix_id as string) || '',
+        apisix_tasks_json: Array.isArray(job.spec?.tasks)
+          ? JSON.stringify(job.spec.tasks, null, 2)
+          : '[]',
       });
+      setAiTargetType((job.spec?.target_type as string) === 'agent' ? 'agent' : 'model');
       // 同步已保存的 plugin 模板选中态（模板列表加载后会再次对齐）
       if (job.type === 'plugin' && job.spec?.plugin) {
         setSelectedPluginTemplate(job.spec.plugin as Record<string, any>);
@@ -543,9 +604,284 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
         })
         .catch(() => setScanOptions([]));
     }
-  }, [visible, job]);
 
-  // REA-S5-2: 打开抽屉时按 projectName + job.name 拉取可用动态占位变量，供用户引用上游变量
+    // SQL 数据库实例
+    if (job.type === 'sql') {
+      settingsApi
+        .getDBInstancesByProject(projectName)
+        .then((dbs) => {
+          setDbInstanceOptions(
+            dbs.map((d) => ({
+              label: `${d.name} (${d.host}${d.port ? `:${d.port}` : ''}${d.database ? `/${d.database}` : ''})`,
+              value: d.id || d.name,
+            }))
+          );
+        })
+        .catch(() => setDbInstanceOptions([]));
+    }
+
+    // Nacos / Apollo 配置中心实例
+    if (job.type === 'nacos' || job.type === 'apollo') {
+      const cfgType = job.type === 'nacos' ? 'nacos' : 'apollo';
+      settingsApi
+        .getConfigurationsByType(cfgType)
+        .then((cfgs) => {
+          setConfigServerOptions(
+            cfgs.map((c) => ({
+              label: `${c.name || c.id || ''} (${c.server_address || c.type || ''})`,
+              value: c.id || '',
+            }))
+          );
+        })
+        .catch(() => setConfigServerOptions([]));
+
+      const initialServerId = (job.spec?.nacos_id as string) || (job.spec?.apollo_id as string) || '';
+      if (initialServerId) {
+        if (job.type === 'nacos') {
+          settingsApi
+            .getNacosNamespaces(initialServerId)
+            .then((ns) => {
+              setConfigNamespaceOptions(
+                ns.map((n) => ({
+                  label: `${n.namespaced_name || n.namespace_id} (${n.namespace_id})`,
+                  value: n.namespace_id || n.namespaced_name || '',
+                }))
+              );
+            })
+            .catch(() => setConfigNamespaceOptions([]));
+        } else {
+          settingsApi
+            .getApolloApps(initialServerId, projectName || '')
+            .then((apps) => {
+              setApolloAppOptions(
+                apps.map((a) => ({
+                  label: `${a.app_name} (${a.app_id})`,
+                  value: a.app_id,
+                }))
+              );
+            })
+            .catch(() => setApolloAppOptions([]));
+        }
+      }
+    }
+
+    // AI 任务目标（LLM 模型 / 全局 Agent）
+    if (job.type === 'ai-task') {
+      const targetKind = (job.spec?.target_type as string) === 'agent' ? 'agent' : 'model';
+      const loader =
+        targetKind === 'agent'
+          ? settingsApi.listAgentIntegrations()
+          : settingsApi.listLLMIntegrationBriefs();
+      loader
+        .then((list) => {
+          setAiTargetOptions(
+            list.map((item: any) => ({
+              label:
+                targetKind === 'agent'
+                  ? `${item.name || item.id} (${item.project_alias || item.project_name || '-'})`
+                  : `${item.name || item.model || item.id}`,
+              value: String(item.id || item.name || ''),
+            }))
+          );
+        })
+        .catch(() => setAiTargetOptions([]));
+    }
+
+    // PingCode 项目管理集成
+    if (job.type === 'pingcode') {
+      settingsApi
+        .getProjectManagements()
+        .then((list) => {
+          setPingcodeConfigOptions(
+            list
+              .filter((pm) => pm.type === 'pingcode')
+              .map((pm) => ({
+                label: `${pm.name || pm.id} (PingCode)`,
+                value: String(pm.id || ''),
+              }))
+          );
+        })
+        .catch(() => setPingcodeConfigOptions([]));
+      const initPingCodeId = (job.spec?.pingcode_id as string) || '';
+      if (initPingCodeId && projectName) {
+        settingsApi
+          .getPingCodeProjects(initPingCodeId, projectName)
+          .then((projs) => {
+            setPingcodeProjectOptions(
+              projs.map((p: any) => ({
+                label: `${p.name || p.identifier || p.id}`,
+                value: String(p.id || ''),
+              }))
+            );
+          })
+          .catch(() => setPingcodeProjectOptions([]));
+      }
+    }
+
+    // DMS 数据变更 (cloud_service type=dms)
+    if (job.type === 'dms') {
+      http
+        .get<Array<{ id?: string; name?: string; type?: string }>>('/api/aslan/system/cloud_service', {
+          skipErrorHandler: true,
+        })
+        .then((res) => {
+          const list = Array.isArray(res) ? res : [];
+          setDmsIntegrationOptions(
+            list
+              .filter((item) => !item.type || item.type === 'dms')
+              .map((item) => ({
+                label: `${item.name || item.id} (${item.type || 'dms'})`,
+                value: String(item.id || item.name || ''),
+              }))
+          );
+        })
+        .catch(() => setDmsIntegrationOptions([]));
+    }
+
+    // APISIX 网关变更
+    if (job.type === 'apisix') {
+      http
+        .get<Array<{ id?: string; name?: string; address?: string }>>('/api/aslan/system/api_gateways', {
+          skipErrorHandler: true,
+        })
+        .then((res) => {
+          const list = Array.isArray(res) ? res : [];
+          setApisixGatewayOptions(
+            list.map((g) => ({
+              label: `${g.name || g.id}${g.address ? ` (${g.address})` : ''}`,
+              value: String(g.id || ''),
+            }))
+          );
+        })
+        .catch(() => setApisixGatewayOptions([]));
+    }
+
+    // 蓝鲸集成、业务与执行方案下拉联动
+    if (job.type === 'blueking') {
+      settingsApi
+        .getCICDTools()
+        .then((tools) => {
+          const bkTools = tools.filter((t) => String(t.type || '').toLowerCase() === 'blueking');
+          setBluekingToolOptions(
+            bkTools.map((t) => ({
+              label: `${t.name} (${t.url})`,
+              value: String(t.id),
+            }))
+          );
+        })
+        .catch(() => setBluekingToolOptions([]));
+      const initToolId = (job.spec?.tool_id as string) || '';
+      const initBizId = job.spec?.business_id != null ? String(job.spec.business_id) : '';
+      if (initToolId) {
+        bluekingApi
+          .listBusiness(initToolId)
+          .then((bizs) => {
+            setBluekingBizOptions(
+              bizs.map((b) => ({
+                label: `${b.bk_biz_name} (${b.bk_biz_id})`,
+                value: String(b.bk_biz_id),
+              }))
+            );
+          })
+          .catch(() => setBluekingBizOptions([]));
+      }
+      if (initToolId && initBizId) {
+        bluekingApi
+          .listExecutionPlans({ toolId: initToolId, businessId: initBizId })
+          .then((plans) => {
+            setBluekingPlanOptions(
+              plans.map((p) => ({
+                label: `${p.name} (#${p.id})`,
+                value: String(p.id),
+              }))
+            );
+          })
+          .catch(() => setBluekingPlanOptions([]));
+      }
+    }
+
+    // 飞书项目 / TAPD 项目列表联动
+    if (job.type === 'meego-transition' || job.type === 'tapd') {
+      const targetPmType = job.type === 'meego-transition' ? 'meego' : 'tapd';
+      settingsApi
+        .getProjectManagements()
+        .then((pms) => {
+          const matched = pms.find((p) => p.type === targetPmType);
+          if (!matched?.id) return;
+          const loader =
+            targetPmType === 'meego'
+              ? settingsApi.getMeegoProjects(String(matched.id), projectName || '')
+              : settingsApi.getTapdProjects(String(matched.id), projectName || '');
+          loader
+            .then((projs) =>
+              setPmProjectOptions(
+                projs.map((p: any) => ({
+                  label: `${p.name || p.project_name || p.id}`,
+                  value: String(p.simple_name || p.project_key || p.id || ''),
+                }))
+              )
+            )
+            .catch(() => setPmProjectOptions([]));
+        })
+        .catch(() => setPmProjectOptions([]));
+    }
+
+    // DMS 预加载工单
+    if (job.type === 'dms' && job.spec?.id) {
+      settingsApi
+        .getDMSOrders(String(job.spec.id), '')
+        .then((orders) =>
+          setDmsOrderOptions(
+            (orders as Array<Record<string, unknown>>).map((o) => ({
+              label: `#${o.id} ${o.comment || ''} (${o.status_desc || o.status_code || '-'})`,
+              value: String(o.id),
+            }))
+          )
+        )
+        .catch(() => setDmsOrderOptions([]));
+    }
+
+    // Grafana 数据源与告警规则联动
+    if (job.type === 'grafana') {
+      http
+        .get<Array<{ id?: string; name?: string; type?: string }>>('/api/aslan/system/observability', {
+          skipErrorHandler: true,
+        })
+        .then((res) => {
+          const list = (Array.isArray(res) ? res : []).filter((r) => !r.type || r.type === 'grafana');
+          setGrafanaToolOptions(list.map((g) => ({ label: g.name || String(g.id), value: String(g.id || '') })));
+          if (list[0]?.id) {
+            settingsApi
+              .getGrafanaAlerts(String(list[0].id))
+              .then((alerts) =>
+                setGrafanaAlertOptions(
+                  (alerts as Array<Record<string, unknown>>).map((a) => ({
+                    label: `${a.name || a.title || a.id}`,
+                    value: String(a.id || a.name || ''),
+                  }))
+                )
+              )
+              .catch(() => setGrafanaAlertOptions([]));
+          }
+        })
+        .catch(() => setGrafanaToolOptions([]));
+    }
+
+    // 审批 IM 应用列表 (飞书/钉钉/企业微信)
+    if (job.type === 'approval') {
+      http
+        .get<Array<{ id?: string; name?: string; type?: string }>>('/api/aslan/system/im_app', {
+          skipErrorHandler: true,
+        })
+        .then((res) => {
+          const list = Array.isArray(res) ? res : [];
+          setImAppOptions(list.map((a) => ({ label: `${a.name || a.id} (${a.type || '-'})`, value: String(a.id || ''), type: a.type })));
+        })
+        .catch(() => setImAppOptions([]));
+    }
+  }, [visible, job, projectName]);
+
+  // REA-S5-2: 打开抽屉时按 projectName + job.name 拉取可用动态占位变量（含全局代码库变量索引）
   useEffect(() => {
     const effectiveProjectName = projectName || (job?.spec?.project_name as string) || '';
     if (!visible || !job || !effectiveProjectName) {
@@ -554,18 +890,26 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
     }
     let cancelled = false;
     setLoadingDynamicVariables(true);
-    workflowApi
-      .getAvailableDynamicVariables(
-        effectiveProjectName,
-        job.name,
-        {
-          name: '',
-          stages: [{ name: 'job-config-preview', parallel: false, jobs: [job] }],
-        },
-        false
-      )
-      .then((vars) => {
-        if (!cancelled) setDynamicVariables(Array.isArray(vars) ? vars : []);
+    const previewPayload = {
+      name: '',
+      stages: [{ name: 'job-config-preview', parallel: false, jobs: [job] }],
+    };
+    Promise.all([
+      workflowApi.getAvailableDynamicVariables(effectiveProjectName, job.name, previewPayload, false).catch(() => []),
+      workflowApi.getWorkflowGlobalVars(job.name, previewPayload, false).catch(() => []),
+      workflowApi.getWorkflowRepoIndex(job.name, previewPayload).catch(() => []),
+    ])
+      .then(([vars, globalVars, repoVars]) => {
+        if (cancelled) return;
+        const vList = Array.isArray(vars) ? vars : [];
+        const gList = Array.isArray(globalVars)
+          ? globalVars.map((g: any) => typeof g === 'string' ? g : g.name ? `{{.${g.name}}}` : '')
+          : [];
+        const rList = Array.isArray(repoVars)
+          ? repoVars.map((r: any) => (typeof r === 'string' ? r : r.name ? `{{.${r.name}}}` : ''))
+          : [];
+        const merged = Array.from(new Set([...vList, ...gList.filter(Boolean), ...rList.filter(Boolean)]));
+        setDynamicVariables(merged);
       })
       .catch(() => {
         if (!cancelled) setDynamicVariables([]);
@@ -1058,6 +1402,67 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
               tool_id: (values.blueking_tool_id as string) || '',
               business_id: (values.blueking_business_id as string) || '',
               job_template_id: (values.blueking_template_id as string) || '',
+            }
+          : {}),
+        ...(job.type === 'ai-task'
+          ? {
+              target_type: (values.ai_target_type as string) || 'model',
+              target_id: (values.ai_target_id as string) || '',
+              prompt: (values.ai_prompt as string) || '',
+              require_manual_confirm: Boolean(values.ai_require_manual_confirm),
+              confirm_users: Array.isArray(values.ai_confirm_users)
+                ? (values.ai_confirm_users as string[]).map((uid) => ({ user_id: uid }))
+                : [],
+              timeout: Number(values.ai_timeout) || 60,
+            }
+          : {}),
+        ...(job.type === 'ai-release-specialist'
+          ? {
+              prompt_template: (values.ai_release_prompt_template as string) || '',
+              system_prompt: (values.ai_release_system_prompt as string) || '',
+              require_manual_confirm: Boolean(values.ai_require_manual_confirm),
+              confirm_users: Array.isArray(values.ai_confirm_users)
+                ? (values.ai_confirm_users as string[]).map((uid) => ({ user_id: uid }))
+                : [],
+              timeout: Number(values.ai_timeout) || 60,
+            }
+          : {}),
+        ...(job.type === 'pingcode'
+          ? {
+              pingcode_id: (values.pingcode_id as string) || '',
+              source: (values.pingcode_source as string) || 'runtime',
+              project_id: (values.pingcode_project_id as string) || '',
+              project_name:
+                pingcodeProjectOptions.find((p) => p.value === values.pingcode_project_id)?.label ||
+                (values.pingcode_project_name as string) ||
+                '',
+              board_id: (values.pingcode_board_id as string) || '',
+              sprint_id: (values.pingcode_sprint_id as string) || '',
+              workitem_type_id: (values.pingcode_workitem_type_id as string) || '',
+              workitem_state_ids: String(values.pingcode_workitem_state_ids || '')
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean),
+            }
+          : {}),
+        ...(job.type === 'dms'
+          ? {
+              id: (values.dms_id as string) || '',
+              execute_mode: (values.dms_execute_mode as string) || 'parallel',
+              remark_template: (values.dms_remark_template as string) || '',
+            }
+          : {}),
+        ...(job.type === 'apisix'
+          ? {
+              apisix_id: (values.apisix_id as string) || '',
+              tasks: (() => {
+                try {
+                  const parsed = JSON.parse(String(values.apisix_tasks_json || '[]'));
+                  return Array.isArray(parsed) ? parsed : [];
+                } catch {
+                  return [];
+                }
+              })(),
             }
           : {}),
       },
@@ -1565,10 +1970,19 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
 
             <Form.Item
               name="db_instance_id"
-              label="目标数据库实例标识 (可选)"
+              label="目标数据库实例"
               tooltip="项目中预先配置的 DB 实例标识或连接串引用"
             >
-              <Input placeholder="例如: default-mysql 或 db-prod-instance" />
+              {dbInstanceOptions.length > 0 ? (
+                <Select
+                  placeholder="请选择数据库实例"
+                  allowClear
+                  showSearch
+                  options={dbInstanceOptions}
+                />
+              ) : (
+                <Input placeholder="例如: default-mysql 或 db-prod-instance" />
+              )}
             </Form.Item>
 
             <Form.Item
@@ -1751,11 +2165,61 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
             )}
 
             {approvalSource === 'runtime' && approvalType !== 'native' && (
-              <Form.Item label="第三方平台审批">
-                <Typography.Text type="secondary">
-                  当前选择的是 {approvalType === 'lark' ? '飞书' : approvalType === 'dingtalk' ? '钉钉' : '企业微信'} 审批模式，工作流执行至本步骤时将向对应审批应用自动发起审批单。
-                </Typography.Text>
-              </Form.Item>
+              <>
+                <Form.Item name="im_app_id" label="选择审批应用实例 (用于加载部门与审批人)">
+                  <Select
+                    allowClear
+                    placeholder={`选择 ${approvalType} 集成实例`}
+                    options={imAppOptions.filter(
+                      (a) => !a.type || a.type.toLowerCase().includes(approvalType === 'lark' ? 'lark' : approvalType)
+                    )}
+                    onChange={(appId) => {
+                      setImMemberOptions([]);
+                      if (!appId) return;
+                      const proj = projectName || '';
+                      if (approvalType === 'lark') {
+                        settingsApi
+                          .getLarkDepartment(appId, '0', proj)
+                          .then((res: any) => {
+                            const users = Array.isArray(res?.user_list) ? res.user_list : [];
+                            setImMemberOptions(users.map((u: any) => ({ label: u.name || u.open_id, value: String(u.open_id || u.user_id || u.name) })));
+                          })
+                          .catch(() => setImMemberOptions([]));
+                      } else if (approvalType === 'dingtalk') {
+                        settingsApi
+                          .getDingtalkDepartment(appId, '1', proj)
+                          .then((res: any) => {
+                            const users = Array.isArray(res?.user_list) ? res.user_list : [];
+                            setImMemberOptions(users.map((u: any) => ({ label: u.name || u.userid, value: String(u.userid || u.name) })));
+                          })
+                          .catch(() => setImMemberOptions([]));
+                      } else if (approvalType === 'workwx') {
+                        settingsApi
+                          .getWorkwxDepartment(appId, proj)
+                          .then((res: any) => {
+                            const deptId = Array.isArray(res) && res[0]?.id ? res[0].id : 1;
+                            return settingsApi.getWorkwxUsers(appId, deptId, proj);
+                          })
+                          .then((users: unknown) => {
+                            const list = Array.isArray(users) ? users : [];
+                            setImMemberOptions(
+                              list.map((u: any) => ({
+                                label: u.name || u.userid,
+                                value: String(u.userid || u.name),
+                              }))
+                            );
+                          })
+                          .catch(() => setImMemberOptions([]));
+                      }
+                    }}
+                  />
+                </Form.Item>
+                {imMemberOptions.length > 0 && (
+                  <Form.Item name="approve_users" label="第三方平台审批人 (从组织架构选择)">
+                    <Select mode="multiple" allowClear options={imMemberOptions} placeholder="选择审批成员" />
+                  </Form.Item>
+                )}
+              </>
             )}
 
             <Form.Item
@@ -3625,19 +4089,171 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
             <Divider titlePlacement="start">
               {job?.type === 'nacos' ? 'Nacos 配置中心配置' : 'Apollo 配置中心配置'}
             </Divider>
-            <Form.Item name="config_server_id" label="配置中心实例" rules={[{ required: true, message: '请填写配置中心集成 ID' }]}>
-              <Input placeholder="集成 ID 或系统配置实例标识" />
+            <Form.Item name="config_server_id" label="配置中心实例" rules={[{ required: true, message: '请选择或填写配置中心集成 ID' }]}>
+              {configServerOptions.length > 0 ? (
+                <Select
+                  placeholder="请选择配置中心实例"
+                  options={configServerOptions}
+                  showSearch
+                  onChange={(val) => {
+                    if (job?.type === 'nacos') {
+                      settingsApi
+                        .getNacosNamespaces(val)
+                        .then((ns) => {
+                          setConfigNamespaceOptions(
+                            ns.map((n) => ({
+                              label: `${n.namespaced_name || n.namespace_id} (${n.namespace_id})`,
+                              value: n.namespace_id || n.namespaced_name || '',
+                            }))
+                          );
+                        })
+                        .catch(() => setConfigNamespaceOptions([]));
+                    } else {
+                      settingsApi
+                        .getApolloApps(val, projectName || '')
+                        .then((apps) => {
+                          setApolloAppOptions(
+                            apps.map((a) => ({
+                              label: `${a.app_name} (${a.app_id})`,
+                              value: a.app_id,
+                            }))
+                          );
+                        })
+                        .catch(() => setApolloAppOptions([]));
+                    }
+                  }}
+                />
+              ) : (
+                <Input placeholder="集成 ID 或系统配置实例标识" />
+              )}
             </Form.Item>
+            <Form.Item name="config_data_id" label={job?.type === 'nacos' ? 'Data ID' : 'App ID'} rules={[{ required: true, message: '请填写 DataID 或 AppID' }]}>
+              {job?.type === 'apollo' && apolloAppOptions.length > 0 ? (
+                <Select
+                  placeholder="请选择 App ID"
+                  options={apolloAppOptions}
+                  showSearch
+                  onChange={(appId) => {
+                    const serverId = String(form.getFieldValue('config_server_id') || '');
+                    setApolloEnvOptions([]);
+                    setApolloNamespaceOptions([]);
+                    if (serverId && appId) {
+                      settingsApi
+                        .getApolloEnvAndClusters(serverId, appId, projectName || '')
+                        .then((envs) => {
+                          const opts: Array<{ label: string; value: string; env: string; cluster: string }> = [];
+                          (envs as Array<{ env?: string; clusters?: string[] }>).forEach((item) => {
+                            const envName = item.env || '';
+                            const clusters = Array.isArray(item.clusters) && item.clusters.length > 0 ? item.clusters : ['default'];
+                            clusters.forEach((cl) => {
+                              opts.push({
+                                label: `${envName} / ${cl}`,
+                                value: `${envName}::${cl}`,
+                                env: envName,
+                                cluster: cl,
+                              });
+                            });
+                          });
+                          setApolloEnvOptions(opts);
+                        })
+                        .catch(() => setApolloEnvOptions([]));
+                    }
+                  }}
+                />
+              ) : (
+                <Input placeholder="例如: app-service.yaml" />
+              )}
+            </Form.Item>
+            {job?.type === 'apollo' && apolloEnvOptions.length > 0 && (
+              <Form.Item label="环境 / 集群快速选择 (Apollo Env & Cluster)">
+                <Select
+                  allowClear
+                  placeholder="选择环境与集群以加载 Namespace"
+                  options={apolloEnvOptions}
+                  onChange={(val) => {
+                    const matched = apolloEnvOptions.find((o) => o.value === val);
+                    if (!matched) return;
+                    form.setFieldValue('config_group', matched.cluster);
+                    const serverId = String(form.getFieldValue('config_server_id') || '');
+                    const appId = String(form.getFieldValue('config_data_id') || '');
+                    if (serverId && appId) {
+                      settingsApi
+                        .getApolloNamespaces(serverId, appId, matched.env, matched.cluster, projectName || '')
+                        .then((nsList) =>
+                          setApolloNamespaceOptions(
+                            (nsList as Array<Record<string, unknown>>).map((n) => ({
+                              label: String(n.namespaceName || n.namespace || n.name || ''),
+                              value: String(n.namespaceName || n.namespace || n.name || ''),
+                            }))
+                          )
+                        )
+                        .catch(() => setApolloNamespaceOptions([]));
+                    }
+                  }}
+                />
+              </Form.Item>
+            )}
             <Form.Item name="config_namespace_id" label={job?.type === 'nacos' ? '命名空间 ID' : '命名空间 (Namespace)'}>
-              <Input placeholder={job?.type === 'nacos' ? '例如: public 或 dev-ns' : '例如: application'} />
+              {job?.type === 'apollo' && apolloNamespaceOptions.length > 0 ? (
+                <AutoComplete options={apolloNamespaceOptions} placeholder="选择或输入 Apollo Namespace" />
+              ) : configNamespaceOptions.length > 0 ? (
+                <Select
+                  placeholder={job?.type === 'nacos' ? '请选择命名空间' : '例如: application'}
+                  options={configNamespaceOptions}
+                  showSearch
+                />
+              ) : (
+                <Input placeholder={job?.type === 'nacos' ? '例如: public 或 dev-ns' : '例如: application'} />
+              )}
             </Form.Item>
             <Form.Item name="config_group" label={job?.type === 'nacos' ? 'Group 分组' : 'Cluster 集群'}>
               <Input placeholder={job?.type === 'nacos' ? 'DEFAULT_GROUP' : 'default'} />
             </Form.Item>
-            <Form.Item name="config_data_id" label={job?.type === 'nacos' ? 'Data ID' : 'App ID'} rules={[{ required: true, message: '请填写 DataID 或 AppID' }]}>
-              <Input placeholder="例如: app-service.yaml" />
-            </Form.Item>
-            <Form.Item name="config_content" label="配置内容">
+            <Form.Item
+              name="config_content"
+              label={
+                <Space>
+                  <span>配置内容</span>
+                  {job?.type === 'nacos' && (
+                    <Button
+                      size="small"
+                      type="link"
+                      loading={fetchingNacosContent}
+                      onClick={async () => {
+                        const serverId = String(form.getFieldValue('config_server_id') || '');
+                        const ns = String(form.getFieldValue('config_namespace_id') || 'public');
+                        const grp = String(form.getFieldValue('config_group') || 'DEFAULT_GROUP');
+                        const dataId = String(form.getFieldValue('config_data_id') || '');
+                        if (!serverId || !dataId) {
+                          feedback.message.warning('请先填写 Nacos 实例与 Data ID');
+                          return;
+                        }
+                        setFetchingNacosContent(true);
+                        try {
+                          const detail = await settingsApi.getNacosConfigDetail(
+                            serverId,
+                            ns,
+                            grp,
+                            dataId,
+                            projectName || ''
+                          );
+                          if (detail?.content !== undefined) {
+                            form.setFieldValue('config_content', String(detail.content));
+                            feedback.message.success('已拉取 Nacos 远端配置内容');
+                          }
+                        } catch {
+                          feedback.message.error('获取 Nacos 配置详情失败');
+                        } finally {
+                          setFetchingNacosContent(false);
+                        }
+                      }}
+                    >
+                      从远端拉取内容
+                    </Button>
+                  )}
+                </Space>
+              }
+            >
               <Input.TextArea rows={4} placeholder="YAML、Properties 或 JSON 配置文本" />
             </Form.Item>
           </>
@@ -3650,7 +4266,11 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
               {job?.type === 'jira' ? 'Jira 状态流转配置' : job?.type === 'meego-transition' ? '飞书项目状态流转配置' : 'TAPD 状态流转配置'}
             </Divider>
             <Form.Item name="pm_project_id" label="项目 Key / 空间 ID" rules={[{ required: true, message: '请填写项目标识' }]}>
-              <Input placeholder="例如: PROJ 或 6348123" />
+              {pmProjectOptions.length > 0 && (job?.type === 'meego-transition' || job?.type === 'tapd') ? (
+                <AutoComplete options={pmProjectOptions} placeholder="选择或输入项目标识" />
+              ) : (
+                <Input placeholder="例如: PROJ 或 6348123" />
+              )}
             </Form.Item>
             <Form.Item name="pm_issue_key" label="工作项 / Issue 标识" rules={[{ required: true, message: '请填写工作项参数' }]}>
               <Input placeholder="例如: PROJ-102 或 {{.workflow.params.issue_id}}" />
@@ -3667,11 +4287,37 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
             <Divider titlePlacement="start">
               {job?.type === 'grafana' ? 'Grafana 指标检测配置' : '观测云质量检测配置'}
             </Divider>
-            <Form.Item name="metrics_datasource_id" label="数据源 ID">
-              <Input placeholder="数据源标识" />
+            <Form.Item name="metrics_datasource_id" label={job?.type === 'grafana' ? '数据源 / Grafana 告警集成' : '数据源 ID'}>
+              {job?.type === 'grafana' && grafanaToolOptions.length > 0 ? (
+                <AutoComplete
+                  options={grafanaToolOptions}
+                  placeholder="选择 Grafana 实例或填写数据源 ID"
+                  onChange={(id) => {
+                    if (id) {
+                      settingsApi
+                        .getGrafanaAlerts(id)
+                        .then((alerts) =>
+                          setGrafanaAlertOptions(
+                            (alerts as Array<Record<string, unknown>>).map((a) => ({
+                              label: `${a.name || a.title || a.id}`,
+                              value: String(a.id || a.name || ''),
+                            }))
+                          )
+                        )
+                        .catch(() => setGrafanaAlertOptions([]));
+                    }
+                  }}
+                />
+              ) : (
+                <Input placeholder="数据源标识" />
+              )}
             </Form.Item>
-            <Form.Item name="metrics_query" label="检索查询 (PromQL / 查询语法)" rules={[{ required: true, message: '请填写检索表达式' }]}>
-              <Input.TextArea rows={3} placeholder="rate(http_requests_total{status=~'5..'}[5m]) / rate(http_requests_total[5m])" />
+            <Form.Item name="metrics_query" label={job?.type === 'grafana' ? '检索查询 / Grafana 告警规则' : '检索查询 (PromQL / 查询语法)'} rules={[{ required: true, message: '请填写检索表达式' }]}>
+              {job?.type === 'grafana' && grafanaAlertOptions.length > 0 ? (
+                <AutoComplete options={grafanaAlertOptions} placeholder="选择告警规则或输入 PromQL 表达式" />
+              ) : (
+                <Input.TextArea rows={3} placeholder="rate(http_requests_total{status=~'5..'}[5m]) / rate(http_requests_total[5m])" />
+              )}
             </Form.Item>
             <Form.Item name="metrics_threshold" label="判定失败阈值" rules={[{ required: true, message: '请填写判定阈值' }]}>
               <Input placeholder="例如: > 0.05 或 > 500" />
@@ -3686,14 +4332,277 @@ export const JobConfigDrawer: React.FC<JobConfigDrawerProps> = ({
         {job?.type === 'blueking' && (
           <>
             <Divider titlePlacement="start">蓝鲸作业平台配置</Divider>
-            <Form.Item name="blueking_tool_id" label="蓝鲸集成 ID">
-              <Input placeholder="蓝鲸集成工具标识" />
+            <Form.Item name="blueking_tool_id" label="蓝鲸集成工具">
+              <AutoComplete
+                options={bluekingToolOptions}
+                placeholder="选择或输入蓝鲸集成工具 ID"
+                onChange={(toolId) => {
+                  setBluekingBizOptions([]);
+                  setBluekingPlanOptions([]);
+                  if (toolId) {
+                    bluekingApi
+                      .listBusiness(toolId)
+                      .then((bizs) =>
+                        setBluekingBizOptions(
+                          bizs.map((b) => ({
+                            label: `${b.bk_biz_name} (${b.bk_biz_id})`,
+                            value: String(b.bk_biz_id),
+                          }))
+                        )
+                      )
+                      .catch(() => setBluekingBizOptions([]));
+                  }
+                }}
+              />
             </Form.Item>
-            <Form.Item name="blueking_business_id" label="蓝鲸业务 ID (BK Biz ID)" rules={[{ required: true, message: '请填写业务 ID' }]}>
-              <Input placeholder="例如: 2" />
+            <Form.Item name="blueking_business_id" label="蓝鲸业务 (BK Biz ID)" rules={[{ required: true, message: '请选择或填写业务 ID' }]}>
+              <AutoComplete
+                options={bluekingBizOptions}
+                placeholder="选择或输入业务 ID（例如: 2）"
+                onChange={(bizId) => {
+                  const toolId = String(form.getFieldValue('blueking_tool_id') || '');
+                  setBluekingPlanOptions([]);
+                  if (toolId && bizId) {
+                    bluekingApi
+                      .listExecutionPlans({ toolId, businessId: bizId })
+                      .then((plans) =>
+                        setBluekingPlanOptions(
+                          plans.map((p) => ({
+                            label: `${p.name} (#${p.id})`,
+                            value: String(p.id),
+                          }))
+                        )
+                      )
+                      .catch(() => setBluekingPlanOptions([]));
+                  }
+                }}
+              />
             </Form.Item>
-            <Form.Item name="blueking_template_id" label="作业模板 ID" rules={[{ required: true, message: '请填写作业模板 ID' }]}>
-              <Input placeholder="例如: 100012" />
+            <Form.Item name="blueking_template_id" label="作业执行方案 / 模板 ID" rules={[{ required: true, message: '请选择或填写作业方案 ID' }]}>
+              <AutoComplete
+                options={bluekingPlanOptions}
+                placeholder="选择或输入执行方案 ID（例如: 100012）"
+              />
+            </Form.Item>
+          </>
+        )}
+
+        {/* AI 任务 (ai-task) */}
+        {job?.type === 'ai-task' && (
+          <>
+            <Divider titlePlacement="start">AI 任务配置</Divider>
+            <Form.Item name="ai_target_type" label="执行引擎类型" initialValue="model">
+              <Radio.Group
+                onChange={(e) => {
+                  const nextType = e.target.value as 'model' | 'agent';
+                  setAiTargetType(nextType);
+                  form.setFieldValue('ai_target_id', '');
+                  const loader =
+                    nextType === 'agent'
+                      ? settingsApi.listAgentIntegrations()
+                      : settingsApi.listLLMIntegrationBriefs();
+                  loader
+                    .then((list) =>
+                      setAiTargetOptions(
+                        list.map((item: any) => ({
+                          label:
+                            nextType === 'agent'
+                              ? `${item.name || item.id} (${item.project_alias || item.project_name || '-'})`
+                              : `${item.name || item.model || item.id}`,
+                          value: String(item.id || item.name || ''),
+                        }))
+                      )
+                    )
+                    .catch(() => setAiTargetOptions([]));
+                }}
+              >
+                <Radio.Button value="model">大语言模型 (LLM)</Radio.Button>
+                <Radio.Button value="agent">全局智能体 (Agent)</Radio.Button>
+              </Radio.Group>
+            </Form.Item>
+            <Form.Item
+              name="ai_target_id"
+              label={aiTargetType === 'agent' ? '目标智能体' : '目标 AI 模型'}
+              rules={[{ required: true, message: '请选择或输入目标模型 / 智能体 ID' }]}
+            >
+              <AutoComplete
+                options={aiTargetOptions}
+                placeholder={aiTargetType === 'agent' ? '选择或输入 Agent ID' : '选择或输入 LLM 模型集成 ID'}
+              />
+            </Form.Item>
+            <Form.Item
+              name="ai_prompt"
+              label="提示词模板 (Prompt)"
+              rules={[{ required: true, message: '请输入 AI 任务提示词' }]}
+            >
+              <Input.TextArea
+                rows={6}
+                placeholder="支持通过 {{.job.xxx}} 引用上游任务输出，例如：请总结本次变更影响并评估上线风险。"
+              />
+            </Form.Item>
+            <Form.Item name="ai_timeout" label="执行超时时间 (分钟)" initialValue={60}>
+              <InputNumber min={1} max={1440} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="ai_require_manual_confirm" label="完成后需人工确认继续" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </>
+        )}
+
+        {/* 发布智能体 (ai-release-specialist) */}
+        {job?.type === 'ai-release-specialist' && (
+          <>
+            <Divider titlePlacement="start">发布智能体配置 (Release Agent)</Divider>
+            <Form.Item
+              name="ai_release_prompt_template"
+              label="发布评估规则与指令模板"
+              rules={[{ required: true, message: '请输入发布规则指令' }]}
+            >
+              <Input.TextArea
+                rows={6}
+                placeholder="描述发布准出校验规则、环境上下文与巡检指标约束..."
+              />
+            </Form.Item>
+            <Form.Item name="ai_release_system_prompt" label="系统角色提示词 (可选)">
+              <Input.TextArea rows={3} placeholder="限定发布专家的分析视角或输出格式规范" />
+            </Form.Item>
+            <Form.Item name="ai_timeout" label="执行超时时间 (分钟)" initialValue={60}>
+              <InputNumber min={1} max={1440} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="ai_require_manual_confirm" label="评估后需人工确认放行" valuePropName="checked">
+              <Switch />
+            </Form.Item>
+          </>
+        )}
+
+        {/* PingCode 状态流转 */}
+        {job?.type === 'pingcode' && (
+          <>
+            <Divider titlePlacement="start">PingCode 状态流转配置</Divider>
+            <Form.Item name="pingcode_id" label="PingCode 集成实例" rules={[{ required: true, message: '请选择 PingCode 集成实例' }]}>
+              <AutoComplete
+                options={pingcodeConfigOptions}
+                placeholder="选择或输入 PingCode 集成 ID"
+                onChange={(id) => {
+                  setPingcodeProjectOptions([]);
+                  if (id && projectName) {
+                    settingsApi
+                      .getPingCodeProjects(id, projectName)
+                      .then((projs) =>
+                        setPingcodeProjectOptions(
+                          projs.map((p: any) => ({
+                            label: `${p.name || p.identifier || p.id}`,
+                            value: String(p.id || ''),
+                          }))
+                        )
+                      )
+                      .catch(() => setPingcodeProjectOptions([]));
+                  }
+                }}
+              />
+            </Form.Item>
+            <Form.Item name="pingcode_source" label="工作项来源" initialValue="runtime">
+              <Radio.Group>
+                <Radio.Button value="runtime">执行时指定</Radio.Button>
+                <Radio.Button value="fixed">固定配置</Radio.Button>
+              </Radio.Group>
+            </Form.Item>
+            <Form.Item name="pingcode_project_id" label="PingCode 项目 ID" rules={[{ required: true, message: '请选择或输入 PingCode 项目 ID' }]}>
+              <AutoComplete options={pingcodeProjectOptions} placeholder="选择或输入 PingCode 项目 ID" />
+            </Form.Item>
+            <Row gutter={12}>
+              <Col span={12}>
+                <Form.Item name="pingcode_board_id" label="看板 ID (可选)">
+                  <Input placeholder="Board ID" />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="pingcode_sprint_id" label="迭代 ID (可选)">
+                  <Input placeholder="Sprint ID" />
+                </Form.Item>
+              </Col>
+            </Row>
+            <Form.Item name="pingcode_workitem_type_id" label="工作项类型 ID">
+              <Input placeholder="例如: story / bug / task" />
+            </Form.Item>
+            <Form.Item name="pingcode_workitem_state_ids" label="目标状态 ID（多个逗号分隔）">
+              <Input placeholder="例如: done,resolved" />
+            </Form.Item>
+          </>
+        )}
+
+        {/* DMS 数据变更 */}
+        {job?.type === 'dms' && (
+          <>
+            <Divider titlePlacement="start">阿里云 DMS 数据变更配置</Divider>
+            <Form.Item name="dms_id" label="DMS 云服务集成实例" rules={[{ required: true, message: '请选择或输入 DMS 集成 ID' }]}>
+              <AutoComplete
+                options={dmsIntegrationOptions}
+                placeholder="选择或输入 DMS 集成 ID"
+                onChange={(id) => {
+                  setDmsOrderOptions([]);
+                  if (id) {
+                    settingsApi
+                      .getDMSOrders(id, '')
+                      .then((orders) =>
+                        setDmsOrderOptions(
+                          (orders as Array<Record<string, unknown>>).map((o) => ({
+                            label: `#${o.id} ${o.comment || ''} (${o.status_desc || o.status_code || '-'})`,
+                            value: String(o.id),
+                          }))
+                        )
+                      )
+                      .catch(() => setDmsOrderOptions([]));
+                  }
+                }}
+              />
+            </Form.Item>
+            {dmsOrderOptions.length > 0 && (
+              <Form.Item name="dms_preview_order_id" label="可选 DMS 工单预览">
+                <Select allowClear options={dmsOrderOptions} placeholder="查看或选择关联的 DMS 工单" />
+              </Form.Item>
+            )}
+            <Form.Item name="dms_execute_mode" label="工单执行模式" initialValue="parallel">
+              <Radio.Group>
+                <Radio.Button value="parallel">并行执行 (parallel)</Radio.Button>
+                <Radio.Button value="serial">串行执行 (serial)</Radio.Button>
+              </Radio.Group>
+            </Form.Item>
+            <Form.Item name="dms_remark_template" label="工单备注模板">
+              <Input.TextArea rows={3} placeholder="例如: 由工作流 {{.workflow.name}} #{{.workflow.task.id}} 自动执行" />
+            </Form.Item>
+          </>
+        )}
+
+        {/* APISIX 网关变更 */}
+        {job?.type === 'apisix' && (
+          <>
+            <Divider titlePlacement="start">Apache APISIX 网关变更配置</Divider>
+            <Form.Item name="apisix_id" label="APISIX 网关实例" rules={[{ required: true, message: '请选择或输入 APISIX 网关 ID' }]}>
+              <AutoComplete options={apisixGatewayOptions} placeholder="选择或输入 APISIX 实例 ID" />
+            </Form.Item>
+            <Form.Item
+              name="apisix_tasks_json"
+              label="变更任务清单 (JSON 数组: action / type / spec)"
+              rules={[
+                {
+                  validator: (_, value) => {
+                    try {
+                      const parsed = JSON.parse(String(value || '[]'));
+                      if (!Array.isArray(parsed)) return Promise.reject(new Error('必须为 JSON 数组'));
+                      return Promise.resolve();
+                    } catch {
+                      return Promise.reject(new Error('请输入合法的 JSON 格式'));
+                    }
+                  },
+                },
+              ]}
+            >
+              <Input.TextArea
+                rows={7}
+                style={{ fontFamily: 'monospace', fontSize: 12 }}
+                placeholder='[{"action":"create","type":"route","spec":{"name":"my-route","uri":"/api/*"}}]'
+              />
             </Form.Item>
           </>
         )}

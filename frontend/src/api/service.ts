@@ -876,13 +876,28 @@ export const serviceApi = {
   },
 
   /**
-   * 校验服务更新可行性
-   * GET /api/aslan/services/validateUpdate/:serviceName?projectName=
+   * 更新测试服务启动顺序编排
+   * PATCH /api/aslan/project/products/:projectName?projectName=
    */
-  async validateServiceUpdate(serviceName: string, projectName: string): Promise<unknown> {
-    return http.get(`/api/aslan/services/validateUpdate/${encodeURIComponent(serviceName)}?projectName=${encodeURIComponent(projectName)}`, {
-      skipErrorHandler: true,
-    });
+  async updateServicesOrchestration(projectName: string, services: string[][]): Promise<unknown> {
+    return http.patch(
+      `/api/aslan/project/products/${encodeURIComponent(projectName)}?projectName=${encodeURIComponent(projectName)}`,
+      { services }
+    );
+  },
+
+  /**
+   * 更新生产服务启动顺序编排
+   * PATCH /api/aslan/project/production/products/:projectName?projectName=
+   */
+  async updateProductionServicesOrchestration(
+    projectName: string,
+    productionServices: string[][]
+  ): Promise<unknown> {
+    return http.patch(
+      `/api/aslan/project/production/products/${encodeURIComponent(projectName)}?projectName=${encodeURIComponent(projectName)}`,
+      { production_services: productionServices }
+    );
   },
 };
 

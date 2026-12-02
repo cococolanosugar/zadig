@@ -210,8 +210,22 @@ export const logApi = {
   },
 
   /**
+   * 获取 Jenkins 任务构建实时日志流地址 (SSE)
+   * GET /api/aslan/logs/sse/jenkins/:id/:jobName/:jobID?projectName=
+   */
+  getJenkinsSseLogUrl(
+    jenkinsId: string,
+    jobName: string,
+    jobId: number | string,
+    projectName?: string
+  ): string {
+    const q = projectName ? `?projectName=${encodeURIComponent(projectName)}` : '';
+    return `/api/aslan/logs/sse/jenkins/${encodeURIComponent(jenkinsId)}/${encodeURIComponent(jobName)}/${encodeURIComponent(String(jobId))}${q}`;
+  },
+
+  /**
    * 订阅 Jenkins 任务构建实时日志流 (SSE)
-   * GET /api/aslan/logs/sse/jenkins/:taskName
+   * GET /api/aslan/logs/sse/jenkins/:id/:jobName/:jobID (兼容单参数旧签名)
    */
   subscribeJenkinsLogs(taskName: string, opts: LogStreamOptions = {}): () => void {
     const url = `/api/aslan/logs/sse/jenkins/${encodeURIComponent(taskName)}`;

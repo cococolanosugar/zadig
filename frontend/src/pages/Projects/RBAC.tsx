@@ -36,6 +36,7 @@ import {
 } from '../../api/rbac';
 import { settingsApi, type UserManagementItem, type UserGroupItem } from '../../api/settings';
 import { feedback } from '../../utils/feedback';
+import { CollaborationModeManager } from './CollaborationDrawer';
 
 const { Text } = Typography;
 
@@ -409,6 +410,17 @@ const RBACPage: React.FC = () => {
                     }}
                   />
                 </div>
+              ),
+            },
+            {
+              key: 'collaboration',
+              label: '协作模式',
+              children: (
+                <CollaborationModeManager
+                  projectName={projectName}
+                  active={activeTab === 'collaboration'}
+                  showHeaderToolbar
+                />
               ),
             },
           ]}

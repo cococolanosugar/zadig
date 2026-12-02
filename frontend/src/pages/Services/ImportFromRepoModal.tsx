@@ -21,6 +21,7 @@ import {
 } from '@ant-design/icons';
 import { serviceApi, LoadServicePath } from '../../api/service';
 import { settingsApi, CodeHostItem } from '../../api/settings';
+import workspaceApi, { type WorkspaceFileInfo } from '../../api/workspace';
 
 const { Text } = Typography;
 
@@ -75,6 +76,37 @@ export const ImportFromRepoModal: React.FC<ImportFromRepoModalProps> = ({
   const [selectedServiceKeys, setSelectedServiceKeys] = useState<React.Key[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
+  const [browsingFiles, setBrowsingFiles] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceDir, setWorkspaceDir] = useState('');
+  const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFileInfo[]>([]);
+
+  const handleBrowseWorkspace = async (targetDir = '') => {
+    const codehostId = form.getFieldValue('codehostId');
+    const repoOwner = form.getFieldValue('repoOwner');
+    const repoName = form.getFieldValue('repoName');
+    const branchName = form.getFieldValue('branchName');
+    if (!codehostId || !repoOwner || !repoName || !branchName) {
+      message.warning('请先选择代码源、组织、仓库与分支后再浏览目录');
+      return;
+    }
+    setBrowsingFiles(true);
+    setWorkspaceOpen(true);
+    try {
+      const files = await workspaceApi.getGitWorkspaceFiles(Number(codehostId), {
+        repoOwner,
+        repoName,
+        branchName,
+        dir: targetDir,
+      });
+      setWorkspaceDir(targetDir);
+      setWorkspaceFiles(files);
+    } catch {
+      setWorkspaceFiles([]);
+    } finally {
+      setBrowsingFiles(false);
+    }
+  };
 
   // 初始化加载所有代码源
   const loadCodeHosts = useCallback(async () => {
@@ -432,12 +464,90 @@ export const ImportFromRepoModal: React.FC<ImportFromRepoModalProps> = ({
 
         <Form.Item
           name="path"
-          label="配置文件或目录路径"
+          label={
+            <Space>
+              <span>配置文件或目录路径</span>
+              <Button
+                type="link"
+                size="small"
+                style={{ padding: 0, height: 'auto' }}
+                icon={<FolderOutlined />}
+                loading={browsingFiles}
+                onClick={() => void handleBrowseWorkspace('')}
+              >
+                浏览仓库目录
+              </Button>
+            </Space>
+          }
           rules={[{ required: true, message: '请输入文件或目录在仓库中的相对路径' }]}
           extra="例如: manifests/frontend.yaml 或 deploy/services/（目录模式下将自动识别其内所有服务清单）"
         >
           <Input placeholder="例如: deploy/k8s/my-service.yaml 或 k8s/" />
         </Form.Item>
+
+        {workspaceOpen && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: 10,
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+              borderRadius: 6,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <Space size={6}>
+                <FolderOutlined style={{ color: '#1677ff' }} />
+                <Text strong style={{ fontSize: 12 }}>
+                  当前路径: /{workspaceDir}
+                </Text>
+                {workspaceDir && (
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0 }}
+                    onClick={() => {
+                      const parent = workspaceDir.split('/').slice(0, -1).join('/');
+                      void handleBrowseWorkspace(parent);
+                    }}
+                  >
+                    返回上级
+                  </Button>
+                )}
+              </Space>
+              <Button type="text" size="small" onClick={() => setWorkspaceOpen(false)}>
+                收起
+              </Button>
+            </div>
+            {workspaceFiles.length > 0 ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
+                {workspaceFiles.map((item) => {
+                  const fullPath = workspaceDir ? `${workspaceDir}/${item.name}` : item.name;
+                  return (
+                    <Tag
+                      key={fullPath}
+                      icon={item.is_dir ? <FolderOutlined /> : <FileTextOutlined />}
+                      color={item.is_dir ? 'blue' : 'default'}
+                      style={{ cursor: 'pointer', marginInlineEnd: 0 }}
+                      onClick={() => {
+                        form.setFieldsValue({ path: fullPath, isDir: Boolean(item.is_dir) });
+                        if (item.is_dir) {
+                          void handleBrowseWorkspace(fullPath);
+                        }
+                      }}
+                    >
+                      {item.name}
+                    </Tag>
+                  );
+                })}
+              </div>
+            ) : (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                {browsingFiles ? '正在加载仓库目录...' : '该目录下暂无文件，或可直接在上方输入框填写路径'}
+              </Text>
+            )}
+          </div>
+        )}
 
         <Form.Item style={{ marginBottom: 12 }}>
           <Button

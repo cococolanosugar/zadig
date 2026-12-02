@@ -67,6 +67,8 @@ interface ArtifactItem {
   commit_id?: string;
   branch?: string;
   author?: string;
+  docker_file?: string;
+  layers?: Array<{ digest?: string; media_type?: string; size?: number }>;
 }
 
 interface ArtifactActivity {
@@ -91,6 +93,7 @@ interface ReleaseVersionItem {
   create_time?: string | number;
   desc?: string;
   status?: string;
+  labels?: string[];
   type?: 'k8s' | 'helm' | string;
   services?: Array<{ service_name: string; chart_name?: string; chart_version?: string; image?: string }>;
 }
@@ -141,6 +144,9 @@ export const DeliveryPage: React.FC = () => {
   const [artifacts, setArtifacts] = useState<ArtifactItem[]>([]);
   const [releases, setReleases] = useState<ReleaseVersionItem[]>([]);
   const [searchText, setSearchText] = useState('');
+  const [deliveryLabels, setDeliveryLabels] = useState<string[]>([]);
+  const [selectedLabel, setSelectedLabel] = useState<string | undefined>(undefined);
+  const [imageLookupLoading, setImageLookupLoading] = useState(false);
 
   // Lineage Drawer state
   const [lineageDrawerVisible, setLineageDrawerVisible] = useState(false);
@@ -148,6 +154,8 @@ export const DeliveryPage: React.FC = () => {
   // CC-Loop01 P0-5: 真实 activities
   const [artifactDetailLoading, setArtifactDetailLoading] = useState(false);
   const [artifactActivities, setArtifactActivities] = useState<ArtifactActivity[]>([]);
+  const [commentContent, setCommentContent] = useState('');
+  const [submittingComment, setSubmittingComment] = useState(false);
 
   // Service image list modal state
   const [serviceImagesOpen, setServiceImagesOpen] = useState(false);
@@ -312,11 +320,12 @@ export const DeliveryPage: React.FC = () => {
     }
   };
 
-  // CC-Loop01 P0-5: 打开详情并拉取真实 activities
+  // CC-Loop01 P0-5: 打开详情并拉取真实 activities（含 Dockerfile / Layers）
   const openArtifactDetail = async (record: ArtifactItem) => {
     setSelectedArtifact(record);
     setLineageDrawerVisible(true);
     setArtifactActivities([]);
+    setCommentContent('');
     if (!record.id) return;
     setArtifactDetailLoading(true);
     try {
@@ -336,6 +345,8 @@ export const DeliveryPage: React.FC = () => {
                 created_time: detail.created_time ?? prev.created_time,
                 image: detail.image ?? prev.image,
                 name: detail.name ?? prev.name,
+                docker_file: detail.docker_file ?? prev.docker_file,
+                layers: Array.isArray(detail.layers) ? detail.layers : prev.layers,
               }
             : prev
         );
@@ -345,6 +356,52 @@ export const DeliveryPage: React.FC = () => {
       feedback.message.error('加载交付物详情失败');
     } finally {
       setArtifactDetailLoading(false);
+    }
+  };
+
+  const handleAddArtifactComment = async () => {
+    if (!selectedArtifact?.id || !commentContent.trim()) return;
+    setSubmittingComment(true);
+    try {
+      await deliveryApi.addArtifactActivities(selectedArtifact.id, {
+        type: 'comment',
+        content: commentContent.trim(),
+      });
+      feedback.message.success('评论已添加');
+      setCommentContent('');
+      await openArtifactDetail(selectedArtifact);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        || (err instanceof Error ? err.message : '')
+        || '添加评论失败';
+      feedback.message.error(msg);
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const handleLookupByImage = async () => {
+    const img = searchText.trim();
+    if (!img) {
+      feedback.message.warning('请在搜索框输入完整镜像地址后再按镜像定位');
+      return;
+    }
+    setImageLookupLoading(true);
+    try {
+      const res = await deliveryApi.getArtifactByImage(img);
+      const artifactId = res?.id || res?.artifact_id;
+      if (!artifactId) {
+        feedback.message.warning('未找到匹配的制品记录');
+        return;
+      }
+      await openArtifactDetail({ id: String(artifactId), name: res?.name || img, image: img, ...res });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        || (err instanceof Error ? err.message : '')
+        || '未查询到对应镜像的制品追踪记录';
+      feedback.message.error(msg);
+    } finally {
+      setImageLookupLoading(false);
     }
   };
 
@@ -361,7 +418,11 @@ export const DeliveryPage: React.FC = () => {
         });
         setArtifacts(Array.isArray(res) ? res : []);
       } else {
-        const res = await deliveryApi.listDeliveryVersions();
+        const [res, labelList] = await Promise.all([
+          deliveryApi.listDeliveryVersions(),
+          deliveryApi.listDeliveryLabels().catch(() => []),
+        ]);
+        setDeliveryLabels(Array.isArray(labelList) ? labelList : []);
         const list = Array.isArray(res)
           ? res.map((r) => ({
               id: r.id,
@@ -371,6 +432,7 @@ export const DeliveryPage: React.FC = () => {
               create_time: r.created_at || '',
               desc: r.desc || '',
               status: r.status || '',
+              labels: Array.isArray(r.labels) ? r.labels : [],
               type: r.type || 'k8s',
               services: r.services || [],
             }))
@@ -475,12 +537,14 @@ export const DeliveryPage: React.FC = () => {
       a.workflow_name?.toLowerCase().includes(searchText.toLowerCase())
   );
 
-  const filteredReleases = releases.filter(
-    (r) =>
+  const filteredReleases = releases.filter((r) => {
+    if (selectedLabel && !(r.labels || []).includes(selectedLabel)) return false;
+    return (
       r.version?.toLowerCase().includes(searchText.toLowerCase()) ||
       r.product_name?.toLowerCase().includes(searchText.toLowerCase()) ||
       (r.desc && r.desc.toLowerCase().includes(searchText.toLowerCase()))
-  );
+    );
+  });
 
   const artifactColumns: ColumnsType<ArtifactItem> = [
     {
@@ -724,13 +788,28 @@ export const DeliveryPage: React.FC = () => {
 
         <Space orientation="horizontal" size={12}>
           <Input
-            placeholder="搜索制品名称 / Tag / 版本"
+            placeholder={activeTab === 'artifacts' ? '搜索制品名称 / Tag / 或输入镜像 URI 定位' : '搜索制品名称 / Tag / 版本'}
             prefix={<SearchOutlined style={{ color: '#8c8c8c' }} />}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             allowClear
-            style={{ width: 240, borderRadius: 4 }}
+            style={{ width: 260, borderRadius: 4 }}
           />
+          {activeTab === 'artifacts' && (
+            <Button onClick={handleLookupByImage} loading={imageLookupLoading}>
+              按镜像定位
+            </Button>
+          )}
+          {activeTab === 'version' && deliveryLabels.length > 0 && (
+            <Select
+              allowClear
+              placeholder="按标签筛选"
+              value={selectedLabel}
+              onChange={(val) => setSelectedLabel(val)}
+              options={deliveryLabels.map((l) => ({ label: l, value: l }))}
+              style={{ width: 160 }}
+            />
+          )}
           <Button icon={<ReloadOutlined />} onClick={fetchData} loading={loading}>
             刷新
           </Button>
@@ -808,62 +887,152 @@ export const DeliveryPage: React.FC = () => {
         size="large"
       >
         {selectedArtifact && (
-          <div>
-            <Descriptions bordered column={1} size="small" style={{ marginBottom: 28 }}>
-              <Descriptions.Item label="交付物名称">{selectedArtifact.name || '-'}</Descriptions.Item>
-              <Descriptions.Item label="镜像 Tag">{selectedArtifact.image_tag || '-'}</Descriptions.Item>
-              <Descriptions.Item label="镜像">
-                <Text code style={{ fontSize: 12 }}>{selectedArtifact.image || '-'}</Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="镜像 Digest">
-                <Text code style={{ fontSize: 12 }}>{selectedArtifact.image_digest || '-'}</Text>
-              </Descriptions.Item>
-              <Descriptions.Item label="产物大小">
-                {formatImageSize(selectedArtifact.image_size ?? selectedArtifact.size)}
-              </Descriptions.Item>
-              <Descriptions.Item label="归属项目">
-                <Tag color="blue">{selectedArtifact.project_name || '-'}</Tag>
-              </Descriptions.Item>
-              <Descriptions.Item label="创建人">{selectedArtifact.created_by || '-'}</Descriptions.Item>
-              <Descriptions.Item label="创建时间">
-                {formatUnixOrMs(selectedArtifact.created_time ?? selectedArtifact.created_at)}
-              </Descriptions.Item>
-            </Descriptions>
+          <Tabs
+            items={[
+              {
+                key: 'info',
+                label: '版本信息与活动',
+                children: (
+                  <div>
+                    <Descriptions bordered column={1} size="small" style={{ marginBottom: 24 }}>
+                      <Descriptions.Item label="交付物名称">{selectedArtifact.name || '-'}</Descriptions.Item>
+                      <Descriptions.Item label="镜像 Tag">{selectedArtifact.image_tag || '-'}</Descriptions.Item>
+                      <Descriptions.Item label="镜像">
+                        <Text code style={{ fontSize: 12 }}>{selectedArtifact.image || '-'}</Text>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="镜像 Digest">
+                        <Text code style={{ fontSize: 12 }}>{selectedArtifact.image_digest || '-'}</Text>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="产物大小">
+                        {formatImageSize(selectedArtifact.image_size ?? selectedArtifact.size)}
+                      </Descriptions.Item>
+                      <Descriptions.Item label="归属项目">
+                        <Tag color="blue">{selectedArtifact.project_name || '-'}</Tag>
+                      </Descriptions.Item>
+                      <Descriptions.Item label="创建人">{selectedArtifact.created_by || '-'}</Descriptions.Item>
+                      <Descriptions.Item label="创建时间">
+                        {formatUnixOrMs(selectedArtifact.created_time ?? selectedArtifact.created_at)}
+                      </Descriptions.Item>
+                    </Descriptions>
 
-            <Title level={5} style={{ marginBottom: 20 }}>
-              交付活动记录 (Activities)
-            </Title>
+                    <Title level={5} style={{ marginBottom: 16 }}>
+                      交付活动记录 (Activities)
+                    </Title>
 
-            {/* CC-Loop01 P0-5: 真实 activities，剔除伪造 CVE Timeline */}
-            {artifactDetailLoading ? (
-              <div style={{ textAlign: 'center', padding: 40 }}>
-                <Spin />
-              </div>
-            ) : artifactActivities.length > 0 ? (
-              <Timeline
-                items={artifactActivities.map((act, idx) => ({
-                  color: 'blue',
-                  children: (
-                    <div key={idx}>
-                      <Text strong>
-                        {act.type || 'activity'}
-                        {act.content ? ` · ${act.content}` : ''}
-                      </Text>
-                      <Paragraph type="secondary" style={{ fontSize: 12, margin: '4px 0 0' }}>
-                        时间: {formatUnixOrMs(act.created_time || act.start_time)}
-                        {' | '}
-                        触发人: {act.created_by || '-'}
-                        {act.env_name ? ` | 环境: ${act.env_name}` : ''}
-                        {act.namespace ? ` | NS: ${act.namespace}` : ''}
-                      </Paragraph>
-                    </div>
-                  ),
-                }))}
-              />
-            ) : (
-              <Empty description="暂无交付活动记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-            )}
-          </div>
+                    {selectedArtifact.id && (
+                      <Space.Compact style={{ width: '100%', marginBottom: 16 }}>
+                        <Input
+                          placeholder="添加交付物备注或评论..."
+                          value={commentContent}
+                          onChange={(e) => setCommentContent(e.target.value)}
+                          onPressEnter={handleAddArtifactComment}
+                        />
+                        <Button
+                          type="primary"
+                          disabled={!commentContent.trim()}
+                          loading={submittingComment}
+                          onClick={handleAddArtifactComment}
+                        >
+                          添加评论
+                        </Button>
+                      </Space.Compact>
+                    )}
+
+                    {/* CC-Loop01 P0-5: 真实 activities，剔除伪造 CVE Timeline */}
+                    {artifactDetailLoading ? (
+                      <div style={{ textAlign: 'center', padding: 40 }}>
+                        <Spin />
+                      </div>
+                    ) : artifactActivities.length > 0 ? (
+                      <Timeline
+                        items={artifactActivities.map((act, idx) => ({
+                          color: 'blue',
+                          children: (
+                            <div key={idx}>
+                              <Text strong>
+                                {act.type || 'activity'}
+                                {act.content ? ` · ${act.content}` : ''}
+                              </Text>
+                              <Paragraph type="secondary" style={{ fontSize: 12, margin: '4px 0 0' }}>
+                                时间: {formatUnixOrMs(act.created_time || act.start_time)}
+                                {' | '}
+                                触发人: {act.created_by || '-'}
+                                {act.env_name ? ` | 环境: ${act.env_name}` : ''}
+                                {act.namespace ? ` | NS: ${act.namespace}` : ''}
+                              </Paragraph>
+                            </div>
+                          ),
+                        }))}
+                      />
+                    ) : (
+                      <Empty description="暂无交付活动记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                    )}
+                  </div>
+                ),
+              },
+              ...(selectedArtifact.docker_file
+                ? [
+                    {
+                      key: 'dockerfile',
+                      label: 'Dockerfile',
+                      children: (
+                        <pre
+                          style={{
+                            background: '#0f172a',
+                            color: '#e2e8f0',
+                            padding: 16,
+                            borderRadius: 8,
+                            fontSize: 12,
+                            lineHeight: 1.7,
+                            whiteSpace: 'pre-wrap',
+                            wordBreak: 'break-all',
+                            maxHeight: 560,
+                            overflow: 'auto',
+                          }}
+                        >
+                          {selectedArtifact.docker_file}
+                        </pre>
+                      ),
+                    },
+                  ]
+                : []),
+              ...(selectedArtifact.layers && selectedArtifact.layers.length > 0
+                ? [
+                    {
+                      key: 'layer',
+                      label: `Layer (${selectedArtifact.layers.length})`,
+                      children: (
+                        <Table
+                          rowKey={(r, i) => r.digest || String(i)}
+                          size="small"
+                          pagination={false}
+                          dataSource={selectedArtifact.layers}
+                          columns={[
+                            {
+                              title: '层大小',
+                              dataIndex: 'size',
+                              key: 'size',
+                              width: 120,
+                              render: (s) => <Tag color="blue">{s ? formatImageSize(s) : '0 B'}</Tag>,
+                            },
+                            {
+                              title: 'Media Type / 层指令',
+                              dataIndex: 'media_type',
+                              key: 'media_type',
+                              render: (m, r) => (
+                                <Text code style={{ fontSize: 12 }}>
+                                  {m || r.digest || '-'}
+                                </Text>
+                              ),
+                            },
+                          ]}
+                        />
+                      ),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         )}
       </Drawer>
 

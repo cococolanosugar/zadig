@@ -11,6 +11,7 @@ import {
   Alert,
   Tag,
   Spin,
+  AutoComplete,
 } from 'antd';
 import {
   CheckCircleOutlined,
@@ -42,6 +43,7 @@ export const ClusterShareStorageModal: React.FC<ClusterShareStorageModalProps> =
   const [saving, setSaving] = useState<boolean>(false);
   const [checking, setChecking] = useState<boolean>(false);
   const [isEnabledInWorkflow, setIsEnabledInWorkflow] = useState<boolean | null>(null);
+  const [pvcOptions, setPvcOptions] = useState<Array<{ label: string; value: string }>>([]);
 
   const enabled = Form.useWatch('enabled', form);
   const provisionType = Form.useWatch('provision_type', form);
@@ -54,6 +56,19 @@ export const ClusterShareStorageModal: React.FC<ClusterShareStorageModalProps> =
         .then((res) => setIsEnabledInWorkflow(res))
         .catch(() => setIsEnabledInWorkflow(false))
         .finally(() => setChecking(false));
+
+      settingsApi
+        .getClusterPvcs(cluster.id, 'default')
+        .then((pvcs) => {
+          const list = Array.isArray(pvcs) ? pvcs : [];
+          setPvcOptions(
+            list
+              .map((p: any) => (typeof p === 'string' ? p : String(p?.name || p?.metadata?.name || '')))
+              .filter(Boolean)
+              .map((name) => ({ label: name, value: name }))
+          );
+        })
+        .catch(() => setPvcOptions([]));
 
       const storage = cluster.share_storage;
       const hasStorage = Boolean(storage?.medium_type && storage.medium_type !== '');
@@ -199,10 +214,17 @@ export const ClusterShareStorageModal: React.FC<ClusterShareStorageModalProps> =
               <Form.Item
                 name="pvc"
                 label="已有持久化存储卷 (PVC)"
-                rules={[{ required: true, message: '请输入 PVC 名称' }]}
-                extra="需填入当前集群中访问模式为 ReadWriteMany (RWX) 的持久卷声明名称。"
+                rules={[{ required: true, message: '请输入或选择 PVC 名称' }]}
+                extra="可从集群已有 PVC 列表中选择，或直接输入访问模式为 ReadWriteMany (RWX) 的持久卷声明名称。"
               >
-                <Input placeholder="输入集群内已有 PVC 名称" />
+                <AutoComplete
+                  options={pvcOptions}
+                  placeholder="选择或输入集群内已有 PVC 名称"
+                  showSearch={{
+                    filterOption: (inputValue, option) =>
+                      String(option?.value || '').toLowerCase().includes(inputValue.toLowerCase()),
+                  }}
+                />
               </Form.Item>
             )}
           </>

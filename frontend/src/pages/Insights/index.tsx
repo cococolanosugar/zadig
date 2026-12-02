@@ -147,6 +147,19 @@ export const InsightsPage: React.FC = () => {
   const [trendData, setTrendData] = useState<TrendPoint[]>([]);
   const [successRateData, setSuccessRateData] = useState<SuccessRateItem[]>([]);
   const [durationData, setDurationData] = useState<DailyCountItem[]>([]);
+  const [deployFailuresTop, setDeployFailuresTop] = useState<Array<Record<string, unknown>>>([]);
+  const [rollbackTop, setRollbackTop] = useState<Array<Record<string, unknown>>>([]);
+  const [rollbackTrend, setRollbackTrend] = useState<Array<{ date: string; count: number }>>([]);
+  const [recentTests, setRecentTests] = useState<Array<Record<string, unknown>>>([]);
+  const [deployTrendMode, setDeployTrendMode] = useState<'weekly' | 'monthly'>('weekly');
+  const [deployWeeklyTrend, setDeployWeeklyTrend] = useState<Array<{ date: string; count: number; category: string }>>([]);
+  const [deployMonthlyTrend, setDeployMonthlyTrend] = useState<Array<{ date: string; count: number; category: string }>>([]);
+  const [topDeployedServices, setTopDeployedServices] = useState<Array<Record<string, unknown>>>([]);
+  const [deployHealthStats, setDeployHealthStats] = useState<{ total?: number; success?: number; failure?: number } | null>(null);
+  const [rollbackTotalCount, setRollbackTotalCount] = useState<number>(0);
+  const [aiOverviewData, setAiOverviewData] = useState<Record<string, unknown> | null>(null);
+  const [build30DayTrend, setBuild30DayTrend] = useState<Array<{ date: string; count: number }>>([]);
+  const [requirementPeriodData, setRequirementPeriodData] = useState<Array<Record<string, unknown>>>([]);
 
   // V2 Dashboard & Config state
   const [dashboardConfigs, setDashboardConfigs] = useState<StatDashboardConfig[]>([]);
@@ -166,8 +179,26 @@ export const InsightsPage: React.FC = () => {
       const endDate = Math.floor(Date.now() / 1000);
       const startDate = endDate - daysCount * 86400;
 
-      // LOOP7-A2: 并发拉取效能雷达五维模型
-      const [buildRes, deployRes, svcRes, radarRes] = await Promise.allSettled([
+      // LOOP7-A2: 并发拉取效能雷达五维模型与 stat/v2/quality 细粒度统计
+      const projectsFilter = currentProject ? [currentProject] : undefined;
+      const [
+        buildRes,
+        deployRes,
+        svcRes,
+        radarRes,
+        failTopRes,
+        rbTopRes,
+        rbTrendRes,
+        recentTestRes,
+        deployHealthRes,
+        rbTotalRes,
+        topDeployRes,
+        deployWeeklyRes,
+        deployMonthlyRes,
+        aiOverviewRes,
+        build30Res,
+        reqPeriodRes,
+      ] = await Promise.allSettled([
         http.get<DashboardStatResp>(`/api/aslan/stat/dashboard/build?startDate=${startDate}&endDate=${endDate}`, {
           skipErrorHandler: true,
         }),
@@ -179,8 +210,78 @@ export const InsightsPage: React.FC = () => {
               skipErrorHandler: true,
             })
           : Promise.resolve([]),
-        statApi.getEfficiencyRadar(startDate, endDate, currentProject ? [currentProject] : undefined),
+        statApi.getEfficiencyRadar(startDate, endDate, projectsFilter),
+        statApi.getTopDeployFailures({ startDate, endDate, top: 5, projects: projectsFilter }),
+        statApi.getTopRollbackedServices({ startDate, endDate, top: 5, projects: projectsFilter }),
+        statApi.getRollbackWeeklyTrend({ startDate, endDate, projects: projectsFilter }),
+        statApi.getRecentTestTasks({ startDate, endDate, projects: projectsFilter }),
+        statApi.getDeployHealthStats({ startDate, endDate, projects: projectsFilter }),
+        statApi.getRollbackTotalStat({ startDate, endDate, projects: projectsFilter }),
+        statApi.getTopDeployedServices({ startDate, endDate, top: 5, projects: projectsFilter }),
+        statApi.getDeployWeeklyTrend({ startDate, endDate, projects: projectsFilter }),
+        statApi.getDeployMonthlyTrend({ startDate, endDate, projects: projectsFilter }),
+        statApi.getProjectsOverview(startDate, endDate, projectsFilter),
+        statApi.get30DayBuildTrend(startDate, endDate, projectsFilter),
+        statApi.getRequirementPeriod(startDate, endDate, projectsFilter),
       ]);
+
+      const toArray = (val: unknown): Array<Record<string, unknown>> => {
+        if (Array.isArray(val)) return val as Array<Record<string, unknown>>;
+        if (val && typeof val === 'object') {
+          const obj = val as Record<string, unknown>;
+          for (const key of ['data', 'list', 'items', 'trend']) {
+            if (Array.isArray(obj[key])) return obj[key] as Array<Record<string, unknown>>;
+          }
+        }
+        return [];
+      };
+      setDeployFailuresTop(failTopRes.status === 'fulfilled' ? toArray(failTopRes.value) : []);
+      setRollbackTop(rbTopRes.status === 'fulfilled' ? toArray(rbTopRes.value) : []);
+      setRollbackTrend(
+        rbTrendRes.status === 'fulfilled'
+          ? toArray(rbTrendRes.value).map((item, idx) => ({
+              date: String(item.date || item.week || `W${idx + 1}`),
+              count: Number(item.count ?? item.total ?? item.value ?? 0),
+            }))
+          : []
+      );
+      setRecentTests(recentTestRes.status === 'fulfilled' ? toArray(recentTestRes.value) : []);
+      setDeployHealthStats(
+        deployHealthRes.status === 'fulfilled' && deployHealthRes.value
+          ? (deployHealthRes.value as { total?: number; success?: number; failure?: number })
+          : null
+      );
+      setRollbackTotalCount(
+        rbTotalRes.status === 'fulfilled' && rbTotalRes.value ? Number(rbTotalRes.value.total || 0) : 0
+      );
+      setTopDeployedServices(topDeployRes.status === 'fulfilled' ? toArray(topDeployRes.value) : []);
+      const mapDeployTrend = (raw: unknown) => {
+        const rows: Array<{ date: string; count: number; category: string }> = [];
+        toArray(raw).forEach((item, idx) => {
+          const label = String(item.date || item.week || item.month || `P${idx + 1}`);
+          rows.push({ date: label, count: Number(item.success ?? item.count ?? 0), category: '成功部署' });
+          if (item.failure !== undefined) {
+            rows.push({ date: label, count: Number(item.failure || 0), category: '失败部署' });
+          }
+        });
+        return rows;
+      };
+      setDeployWeeklyTrend(deployWeeklyRes.status === 'fulfilled' ? mapDeployTrend(deployWeeklyRes.value) : []);
+      setDeployMonthlyTrend(deployMonthlyRes.status === 'fulfilled' ? mapDeployTrend(deployMonthlyRes.value) : []);
+      setAiOverviewData(
+        aiOverviewRes.status === 'fulfilled' && aiOverviewRes.value && typeof aiOverviewRes.value === 'object'
+          ? (aiOverviewRes.value as Record<string, unknown>)
+          : null
+      );
+      setBuild30DayTrend(
+        build30Res.status === 'fulfilled'
+          ? toArray(build30Res.value).map((item, idx) => ({
+              date: String(item.date || `D${idx + 1}`),
+              count: Number(item.count ?? item.total ?? item.success ?? 0),
+            }))
+          : []
+      );
+      setRequirementPeriodData(reqPeriodRes.status === 'fulfilled' ? toArray(reqPeriodRes.value) : []);
 
       const buildData: DashboardStatResp =
         buildRes.status === 'fulfilled' && buildRes.value ? buildRes.value : {};
@@ -864,6 +965,201 @@ export const InsightsPage: React.FC = () => {
                   </div>
                 ) : (
                   <Empty description="暂无每日执行数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                )}
+              </Card>
+            </Col>
+          </Row>
+
+          {/* stat/v2/quality Top Rankings & Trends */}
+          <Row gutter={[16, 16]}>
+            <Col xs={24} lg={12}>
+              <Card variant="borderless" title="部署失败最多服务 TOP 5" style={{ borderRadius: 8 }}>
+                {deployFailuresTop.length > 0 ? (
+                  <Table
+                    size="small"
+                    pagination={false}
+                    rowKey={(r, i) => `${String(r.service_name || r.name || 'svc')}-${i}`}
+                    dataSource={deployFailuresTop}
+                    columns={[
+                      { title: '服务名称', dataIndex: 'service_name', key: 'service_name', render: (v, r) => String(v || r.name || '-') },
+                      { title: '所属项目', dataIndex: 'product_name', key: 'product_name', render: (v, r) => String(v || r.project_name || '-') },
+                      { title: '失败次数', dataIndex: 'total_failure', key: 'total_failure', render: (v, r) => <Tag color="error">{String(v ?? r.count ?? r.failure ?? 0)}</Tag> },
+                    ]}
+                  />
+                ) : (
+                  <Empty description="暂无部署失败服务记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                )}
+              </Card>
+            </Col>
+            <Col xs={24} lg={12}>
+              <Card variant="borderless" title="服务回滚排行 TOP 5" style={{ borderRadius: 8 }}>
+                {rollbackTop.length > 0 ? (
+                  <Table
+                    size="small"
+                    pagination={false}
+                    rowKey={(r, i) => `${String(r.service_name || r.name || 'rb')}-${i}`}
+                    dataSource={rollbackTop}
+                    columns={[
+                      { title: '服务名称', dataIndex: 'service_name', key: 'service_name', render: (v, r) => String(v || r.name || '-') },
+                      { title: '所属项目', dataIndex: 'product_name', key: 'product_name', render: (v, r) => String(v || r.project_name || '-') },
+                      { title: '回滚次数', dataIndex: 'total_rollback', key: 'total_rollback', render: (v, r) => <Tag color="warning">{String(v ?? r.count ?? r.rollback ?? 0)}</Tag> },
+                    ]}
+                  />
+                ) : (
+                  <Empty description="暂无服务回滚记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                )}
+              </Card>
+            </Col>
+          </Row>
+
+          <Row gutter={[16, 16]}>
+            <Col xs={24} lg={12}>
+              <Card variant="borderless" title="周回滚趋势 (Weekly Rollback Trend)" style={{ borderRadius: 8 }}>
+                {rollbackTrend.length > 0 ? (
+                  <div style={{ height: 240 }}>
+                    <Line
+                      data={rollbackTrend}
+                      xField="date"
+                      yField="count"
+                      smooth
+                      colorField={() => '#fa8c16'}
+                    />
+                  </div>
+                ) : (
+                  <Empty description="暂无周回滚趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                )}
+              </Card>
+            </Col>
+            <Col xs={24} lg={12}>
+              <Card variant="borderless" title="近期测试任务质量记录" style={{ borderRadius: 8 }}>
+                {recentTests.length > 0 ? (
+                  <Table
+                    size="small"
+                    pagination={{ pageSize: 5 }}
+                    rowKey={(r, i) => `${String(r.task_id || r.test_name || 'test')}-${i}`}
+                    dataSource={recentTests}
+                    columns={[
+                      { title: '测试名称', dataIndex: 'test_name', key: 'test_name', render: (v, r) => String(v || r.name || '-') },
+                      { title: '状态', dataIndex: 'status', key: 'status', render: (v) => <Tag color={v === 'passed' ? 'success' : v === 'failed' ? 'error' : 'default'}>{String(v || '-')}</Tag> },
+                      { title: '通过用例 / 总数', key: 'cases', render: (_, r) => `${String(r.case_count ? Number(r.case_count) - Number(r.error_count || 0) : r.success ?? '-')}/${String(r.case_count ?? r.total ?? '-')}` },
+                    ]}
+                  />
+                ) : (
+                  <Empty description="暂无近期测试任务记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                )}
+              </Card>
+            </Col>
+          </Row>
+
+          {/* 部署健康度、回滚总数与 AI 项目集概览 */}
+          <Row gutter={[16, 16]}>
+            <Col xs={24} md={8}>
+              <Card variant="borderless" title="发布健康度统计" style={{ borderRadius: 8 }}>
+                <Space size={24}>
+                  <Statistic title="总部署次数" value={deployHealthStats?.total ?? 0} />
+                  <Statistic title="成功" value={deployHealthStats?.success ?? 0} styles={{ content: { color: '#52c41a' } }} />
+                  <Statistic title="失败" value={deployHealthStats?.failure ?? 0} styles={{ content: { color: '#ff4d4f' } }} />
+                </Space>
+              </Card>
+            </Col>
+            <Col xs={24} md={8}>
+              <Card variant="borderless" title="累计回滚次数" style={{ borderRadius: 8 }}>
+                <Statistic title="所选周期回滚总数" value={rollbackTotalCount} suffix="次" />
+              </Card>
+            </Col>
+            <Col xs={24} md={8}>
+              <Card variant="borderless" title="AI 项目集交付概览" style={{ borderRadius: 8 }}>
+                {aiOverviewData ? (
+                  <Space size={20} wrap>
+                    <Statistic title="总构建" value={Number(aiOverviewData.build_total ?? aiOverviewData.total_build ?? 0)} />
+                    <Statistic title="总部署" value={Number(aiOverviewData.deploy_total ?? aiOverviewData.total_deploy ?? 0)} />
+                    <Statistic title="总发布" value={Number(aiOverviewData.release_total ?? aiOverviewData.total_release ?? 0)} />
+                  </Space>
+                ) : (
+                  <Text type="secondary">暂无项目集汇总指标</Text>
+                )}
+              </Card>
+            </Col>
+          </Row>
+
+          <Row gutter={[16, 16]}>
+            <Col xs={24} lg={12}>
+              <Card variant="borderless" title="部署最多服务 TOP 5" style={{ borderRadius: 8 }}>
+                {topDeployedServices.length > 0 ? (
+                  <Table
+                    size="small"
+                    pagination={false}
+                    rowKey={(r, i) => `${String(r.service_name || r.name || 'top')}-${i}`}
+                    dataSource={topDeployedServices}
+                    columns={[
+                      { title: '服务名称', dataIndex: 'service_name', key: 'service_name', render: (v, r) => String(v || r.name || '-') },
+                      { title: '所属项目', dataIndex: 'product_name', key: 'product_name', render: (v, r) => String(v || r.project_name || '-') },
+                      { title: '部署次数', dataIndex: 'total_deploy', key: 'total_deploy', render: (v, r) => <Tag color="blue">{String(v ?? r.count ?? r.total ?? 0)}</Tag> },
+                    ]}
+                  />
+                ) : (
+                  <Empty description="暂无高频部署服务记录" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                )}
+              </Card>
+            </Col>
+            <Col xs={24} lg={12}>
+              <Card
+                variant="borderless"
+                title="发布部署周期趋势"
+                extra={
+                  <Segmented
+                    size="small"
+                    value={deployTrendMode}
+                    onChange={(v) => setDeployTrendMode(v as 'weekly' | 'monthly')}
+                    options={[
+                      { label: '按周', value: 'weekly' },
+                      { label: '按月', value: 'monthly' },
+                    ]}
+                  />
+                }
+                style={{ borderRadius: 8 }}
+              >
+                {(() => {
+                  const ds = deployTrendMode === 'weekly' ? deployWeeklyTrend : deployMonthlyTrend;
+                  return ds.length > 0 ? (
+                    <div style={{ height: 240 }}>
+                      <Column data={ds} xField="date" yField="count" colorField="category" stack={false} />
+                    </div>
+                  ) : (
+                    <Empty description="暂无部署周期趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                  );
+                })()}
+              </Card>
+            </Col>
+          </Row>
+
+          <Row gutter={[16, 16]}>
+            <Col xs={24} lg={12}>
+              <Card variant="borderless" title="30 天构建趋势 (AI Stat)" style={{ borderRadius: 8 }}>
+                {build30DayTrend.length > 0 ? (
+                  <div style={{ height: 220 }}>
+                    <Line data={build30DayTrend} xField="date" yField="count" smooth />
+                  </div>
+                ) : (
+                  <Empty description="暂无 30 天构建趋势数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+                )}
+              </Card>
+            </Col>
+            <Col xs={24} lg={12}>
+              <Card variant="borderless" title="需求交付周期分析" style={{ borderRadius: 8 }}>
+                {requirementPeriodData.length > 0 ? (
+                  <Table
+                    size="small"
+                    pagination={{ pageSize: 5 }}
+                    rowKey={(r, i) => `${String(r.name || r.project_name || 'req')}-${i}`}
+                    dataSource={requirementPeriodData}
+                    columns={[
+                      { title: '维度 / 项目', dataIndex: 'name', key: 'name', render: (v, r) => String(v || r.project_name || r.date || '-') },
+                      { title: '平均研发周期 (天)', dataIndex: 'lead_time', key: 'lead_time', render: (v, r) => String(v ?? r.value ?? r.period ?? '-') },
+                    ]}
+                  />
+                ) : (
+                  <Empty description="暂无需求交付周期数据" image={Empty.PRESENTED_IMAGE_SIMPLE} />
                 )}
               </Card>
             </Col>

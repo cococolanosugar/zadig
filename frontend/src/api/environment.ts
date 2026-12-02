@@ -912,6 +912,17 @@ export const environmentApi = {
   },
 
   /**
+   * 创建 SAE 环境
+   * POST /api/aslan/environment/environments/sae?projectName=&name=
+   */
+  async createSaeEnv(projectName: string, name: string, payload: any): Promise<any> {
+    return http.post(
+      `/api/aslan/environment/environments/sae?projectName=${encodeURIComponent(projectName)}&name=${encodeURIComponent(name)}`,
+      payload
+    );
+  },
+
+  /**
    * SAE 环境下的应用列表（用于变更单抽屉选择 appID）
    * GET /api/aslan/environment/environments/sae/app
    */

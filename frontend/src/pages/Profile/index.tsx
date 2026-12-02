@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Tabs, Typography, Form, Input, Button, Descriptions, Tag, Alert, Space, Switch, Select, Spin } from 'antd';
+import { Card, Tabs, Typography, Form, Input, Button, Descriptions, Tag, Alert, Space, Switch, Select, Spin, Modal } from 'antd';
 import {
   ApiOutlined,
   UserOutlined,
@@ -13,6 +13,8 @@ import {
   CheckCircleOutlined,
   MailOutlined,
   PhoneOutlined,
+  BugOutlined,
+  DownloadOutlined,
 } from '@ant-design/icons';
 import { useLocation, useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
@@ -126,6 +128,107 @@ export const UserProfilePage: React.FC = () => {
   })();
   const [prefForm] = Form.useForm();
   const [savingPref, setSavingPref] = useState<boolean>(false);
+
+  // 开发者模式 & 日志收集诊断模式 (Chunk 92 对齐)
+  const [developerMode, setDeveloperMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('zadig_developer_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [remoteDebugMode, setRemoteDebugMode] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('zadig_remote_debug_mode') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [debugModalOpen, setDebugModalOpen] = useState<boolean>(false);
+  const [debugConfirmForm] = Form.useForm();
+  const [diagnosticLogs, setDiagnosticLogs] = useState<Array<{ time: string; level: string; message: string }>>([]);
+
+  useEffect(() => {
+    if (!remoteDebugMode) return;
+    const appendLog = (level: string, message: string) => {
+      setDiagnosticLogs((prev) => [
+        ...prev.slice(-199),
+        { time: dayjs().format('YYYY-MM-DD HH:mm:ss'), level, message },
+      ]);
+    };
+    const onError = (event: ErrorEvent) => {
+      appendLog('error', event.message || 'Uncaught window error');
+    };
+    const onRejection = (event: PromiseRejectionEvent) => {
+      appendLog('rejection', String(event.reason || 'Unhandled promise rejection'));
+    };
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    appendLog('info', `日志收集诊断会话已激活 (User: ${userInfo?.account || 'unknown'})`);
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+    };
+  }, [remoteDebugMode, userInfo?.account]);
+
+  const handleToggleDeveloperMode = (checked: boolean) => {
+    setDeveloperMode(checked);
+    try {
+      localStorage.setItem('zadig_developer_mode', String(checked));
+    } catch {
+      // ignore storage failure
+    }
+    feedback.message.success(checked ? '开发者模式已开启' : '开发者模式已关闭');
+  };
+
+  const handleToggleRemoteDebugMode = (checked: boolean) => {
+    if (checked) {
+      debugConfirmForm.resetFields();
+      setDebugModalOpen(true);
+    } else {
+      setRemoteDebugMode(false);
+      try {
+        sessionStorage.removeItem('zadig_remote_debug_mode');
+      } catch {
+        // ignore
+      }
+      const win = window as unknown as { $pageSpy?: { abort?: () => void } };
+      win.$pageSpy?.abort?.();
+      feedback.message.success('关闭成功');
+    }
+  };
+
+  const handleConfirmEnableRemoteDebug = async () => {
+    try {
+      await debugConfirmForm.validateFields();
+      setRemoteDebugMode(true);
+      try {
+        sessionStorage.setItem('zadig_remote_debug_mode', 'true');
+      } catch {
+        // ignore
+      }
+      setDebugModalOpen(false);
+      feedback.message.info('日志收集诊断模式已开启');
+    } catch {
+      // validation failed
+    }
+  };
+
+  const handleDownloadDiagnosticLogs = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      account: userInfo?.account || '-',
+      userAgent: navigator.userAgent,
+      entries: diagnosticLogs,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zadig-diagnostic-${dayjs().format('YYYYMMDD-HHmmss')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   // Notification Subscriptions state
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
@@ -400,54 +503,64 @@ export const UserProfilePage: React.FC = () => {
               description="启用 MCP 后，Cursor、Claude Code、Windsurf 等 AI 客户端可直接读取 Zadig 中的工作流状态、集群 Pod 容器日志及发布事件。"
               type="info"
               showIcon
-              style={{ marginBottom: 24, borderRadius: 6 }}
+              style={{ marginBottom: 16, borderRadius: 6 }}
             />
 
-            <Form layout="vertical" initialValues={{ enabled: true, serverPort: 8080 }}>
-              <Form.Item label="MCP 服务访问端点 (Endpoint)">
-                <Space.Compact style={{ width: '100%' }}>
-                  <Input value={`${window.location.origin}/api/mcp/sse`} disabled />
-                  <Button
-                    type="primary"
-                    onClick={() => {
-                      navigator.clipboard.writeText(`${window.location.origin}/api/mcp/sse`);
-                      feedback.message.success('已复制 MCP SSE 地址到剪贴板');
-                    }}
-                  >
-                    复制
-                  </Button>
-                </Space.Compact>
-              </Form.Item>
+            {!apiToken && (
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginBottom: 16, borderRadius: 6 }}
+                title="当前账户尚未生成专用 API Token"
+                description={
+                  <Space>
+                    <span>请先点击下方「重新生成 Token」或前往「个人基本信息」生成访问凭证。</span>
+                    <Button size="small" type="link" onClick={() => handleTabChange('info')}>
+                      前往个人资料
+                    </Button>
+                  </Space>
+                }
+              />
+            )}
 
-              <Form.Item label="用户专属 API Token">
-                <Space.Compact style={{ width: '100%' }}>
-                  <Input.Password value={apiToken} disabled />
-                  <Button
-                    type="primary"
-                    onClick={() => {
-                      navigator.clipboard.writeText(apiToken);
-                      feedback.message.success('Token 已复制到剪贴板');
-                    }}
-                  >
-                    复制 Token
-                  </Button>
-                </Space.Compact>
-              </Form.Item>
+            <Tabs
+              defaultActiveKey="stdio"
+              items={[
+                {
+                  key: 'stdio',
+                  label: 'Stdio',
+                  children: (
+                    <Form layout="vertical" initialValues={{ enabled: true, serverPort: 8080 }}>
+                      <Form.Item label="用户专属 API Token">
+                        <Space.Compact style={{ width: '100%' }}>
+                          <Input.Password value={apiToken} placeholder="请点击下方重新生成 Token" disabled />
+                          <Button
+                            type="primary"
+                            disabled={!apiToken}
+                            onClick={() => {
+                              navigator.clipboard.writeText(apiToken);
+                              feedback.message.success('Token 已复制到剪贴板');
+                            }}
+                          >
+                            复制 Token
+                          </Button>
+                        </Space.Compact>
+                      </Form.Item>
 
-              <Paragraph type="secondary" style={{ fontSize: 13, marginTop: 12 }}>
-                在您的 `claude_desktop_config.json` 或 `.mcp.json` 中添加以下配置即可连通：
-              </Paragraph>
+                      <Paragraph type="secondary" style={{ fontSize: 13, marginTop: 12 }}>
+                        在您的 `claude_desktop_config.json` 或 `.mcp.json` 中添加以下配置即可连通：
+                      </Paragraph>
 
-              <pre
-                style={{
-                  backgroundColor: '#0a1120',
-                  color: '#38bdf8',
-                  padding: 16,
-                  borderRadius: 6,
-                  fontSize: 12,
-                  overflowX: 'auto',
-                }}
-              >
+                      <pre
+                        style={{
+                          backgroundColor: '#0a1120',
+                          color: '#38bdf8',
+                          padding: 16,
+                          borderRadius: 6,
+                          fontSize: 12,
+                          overflowX: 'auto',
+                        }}
+                      >
 {`{
   "mcpServers": {
     "zadig": {
@@ -460,19 +573,45 @@ export const UserProfilePage: React.FC = () => {
     }
   }
 }`}
-              </pre>
+                      </pre>
 
-              <Form.Item style={{ marginTop: 24 }}>
-                <Button
-                  type="primary"
-                  icon={<ReloadOutlined />}
-                  loading={rotatingToken}
-                  onClick={handleRotateToken}
-                >
-                  重新生成 Token
-                </Button>
-              </Form.Item>
-            </Form>
+                      <Form.Item style={{ marginTop: 24 }}>
+                        <Button
+                          type="primary"
+                          icon={<ReloadOutlined />}
+                          loading={rotatingToken}
+                          onClick={handleRotateToken}
+                        >
+                          重新生成 Token
+                        </Button>
+                      </Form.Item>
+                    </Form>
+                  ),
+                },
+                {
+                  key: 'sse',
+                  label: 'SSE Endpoint',
+                  children: (
+                    <Form layout="vertical">
+                      <Form.Item label="MCP 服务访问端点 (Endpoint)">
+                        <Space.Compact style={{ width: '100%' }}>
+                          <Input value={`${window.location.origin}/api/mcp/sse`} disabled />
+                          <Button
+                            type="primary"
+                            onClick={() => {
+                              navigator.clipboard.writeText(`${window.location.origin}/api/mcp/sse`);
+                              feedback.message.success('已复制 MCP SSE 地址到剪贴板');
+                            }}
+                          >
+                            复制
+                          </Button>
+                        </Space.Compact>
+                      </Form.Item>
+                    </Form>
+                  ),
+                },
+              ]}
+            />
           </div>
         ) : activeTab === 'info' ? (
           <div style={{ maxWidth: 760 }}>
@@ -931,9 +1070,119 @@ export const UserProfilePage: React.FC = () => {
                 保存偏好设置
               </Button>
             </Form>
+
+            <Card
+              title={
+                <Space size={8}>
+                  <BugOutlined style={{ color: '#722ed1' }} />
+                  <span>系统诊断与开发者选项</span>
+                </Space>
+              }
+              variant="borderless"
+              style={{ marginTop: 28, background: '#fafbfc', border: '1px solid #f0f0f0', borderRadius: 8 }}
+              styles={{ body: { padding: '16px 20px' } }}
+            >
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '12px 16px',
+                    background: '#ffffff',
+                    borderRadius: 6,
+                    border: '1px solid #f0f0f0',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 500, color: '#1f2d3d', fontSize: 14 }}>
+                      开发者模式
+                    </div>
+                    <div style={{ color: '#8c8c8c', fontSize: 12, marginTop: 2 }}>
+                      开启后可在控制台与调试视图中展示额外诊断信息与开发辅助参数
+                    </div>
+                  </div>
+                  <Switch checked={developerMode} onChange={handleToggleDeveloperMode} />
+                </div>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    padding: '12px 16px',
+                    background: '#ffffff',
+                    borderRadius: 6,
+                    border: '1px solid #f0f0f0',
+                  }}
+                >
+                  <div style={{ flex: 1, marginRight: 16 }}>
+                    <Space size={8}>
+                      <span style={{ fontWeight: 500, color: '#1f2d3d', fontSize: 14 }}>
+                        日志收集诊断模式
+                      </span>
+                      {remoteDebugMode && <Tag color="processing">采集中 ({diagnosticLogs.length})</Tag>}
+                    </Space>
+                    <div style={{ color: '#8c8c8c', fontSize: 12, marginTop: 2 }}>
+                      收集当前会话的运行时异常与诊断上下文，以便工程师定位排查问题
+                    </div>
+                  </div>
+                  <Space size={8}>
+                    {remoteDebugMode && (
+                      <Button
+                        size="small"
+                        icon={<DownloadOutlined />}
+                        onClick={handleDownloadDiagnosticLogs}
+                      >
+                        导出日志
+                      </Button>
+                    )}
+                    <Switch checked={remoteDebugMode} onChange={handleToggleRemoteDebugMode} />
+                  </Space>
+                </div>
+              </div>
+            </Card>
           </div>
         )}
       </Card>
+
+      <Modal
+        title="开启日志收集模式"
+        open={debugModalOpen}
+        onOk={handleConfirmEnableRemoteDebug}
+        onCancel={() => {
+          setDebugModalOpen(false);
+          feedback.message.info('取消开启');
+        }}
+        okText="确定"
+        cancelText="取消"
+        destroyOnHidden
+        width={460}
+      >
+        <Alert
+          type="warning"
+          showIcon
+          title="确认开启日志收集模式？"
+          description="该模式会收集前端运行异常与会话调试信息以供工程师协助排查问题。"
+          style={{ marginBottom: 16 }}
+        />
+        <Form form={debugConfirmForm} layout="vertical">
+          <Form.Item
+            name="confirmText"
+            label="请输入确认口令"
+            rules={[
+              {
+                validator: (_, val) =>
+                  val === '我已知晓'
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('请输入我已知晓')),
+              },
+            ]}
+          >
+            <Input placeholder="如需确认，请输入「我已知晓」" />
+          </Form.Item>
+        </Form>
+      </Modal>
     </div>
   );
 };

@@ -14,6 +14,9 @@ import {
   Empty,
   Badge,
   Checkbox,
+  Select,
+  Form,
+  Popover,
 } from 'antd';
 import {
   BranchesOutlined,
@@ -25,6 +28,9 @@ import {
   HistoryOutlined,
   SyncOutlined,
   StarFilled,
+  CopyOutlined,
+  ThunderboltOutlined,
+  SettingOutlined,
 } from '@ant-design/icons';
 import { ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
@@ -38,8 +44,10 @@ import {
   type WorkflowViewDetail,
 } from '../../api/workflow';
 import templateApi from '../../api/template';
+import environmentApi from '../../api/environment';
 import WorkflowCanvas from '../../components/WorkflowDAG/WorkflowCanvas';
 import WorkflowTriggerModal from '../../components/WorkflowDAG/WorkflowTriggerModal';
+import WorkflowTriggerConfigDrawer from '../../components/WorkflowDAG/WorkflowTriggerConfigDrawer';
 import { WorkflowTemplateModal } from './WorkflowTemplateModal';
 import { feedback } from '../../utils/feedback';
 
@@ -56,6 +64,8 @@ export const PipelinesPage: React.FC = () => {
   const isCreateRoute = location.pathname.endsWith('/custom/create');
   const isGlobalRoute = location.pathname.startsWith('/v1/releaseWorkflow') || location.pathname === '/v1/pipelines';
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>(projectName || 'all');
+  const [globalReleaseMode, setGlobalReleaseMode] = useState<boolean>(() => location.pathname.startsWith('/v1/releaseWorkflow'));
+  const [globalSearchKeyword, setGlobalSearchKeyword] = useState<string>('');
 
   const [workflows, setWorkflows] = useState<WorkflowV4Item[]>([]);
   const [activeWorkflow, setActiveWorkflow] = useState<WorkflowV4Item | null>(null);
@@ -70,6 +80,18 @@ export const PipelinesPage: React.FC = () => {
   const [runningTasksSSE, setRunningTasksSSE] = useState<WorkflowTaskPreview[]>([]);
   const [pendingTasksSSE, setPendingTasksSSE] = useState<WorkflowTaskPreview[]>([]);
   const [sseConnected, setSseConnected] = useState(false);
+  const [selectedTaskWorkflow, setSelectedTaskWorkflow] = useState<string>('all');
+  const [taskFilterType, setTaskFilterType] = useState<string>('creator');
+  const [taskFilterValues, setTaskFilterValues] = useState<string[]>([]);
+  const [taskFilterOptions, setTaskFilterOptions] = useState<Array<{ label: string; value: string }>>([]);
+  const [customTaskFields, setCustomTaskFields] = useState<Record<string, unknown>>({
+    task_id: 1,
+    status: 1,
+    duration: 1,
+    executor: 1,
+    remark: 1,
+  });
+  const [savingCustomFields, setSavingCustomFields] = useState(false);
 
   const loadTasks = useCallback(async () => {
     setTasksLoading(true);
@@ -78,6 +100,9 @@ export const PipelinesPage: React.FC = () => {
         pageNum: 1,
         pageSize: 20,
         projectName: isGlobalRoute ? undefined : projectName,
+        workflow_name: selectedTaskWorkflow !== 'all' ? selectedTaskWorkflow : undefined,
+        queryType: selectedTaskWorkflow !== 'all' && taskFilterValues.length > 0 ? taskFilterType : undefined,
+        filters: selectedTaskWorkflow !== 'all' && taskFilterValues.length > 0 ? taskFilterValues.join(',') : undefined,
       });
       setTasks(res.workflow_list || []);
     } catch {
@@ -85,7 +110,51 @@ export const PipelinesPage: React.FC = () => {
     } finally {
       setTasksLoading(false);
     }
-  }, [isGlobalRoute, projectName]);
+  }, [isGlobalRoute, projectName, selectedTaskWorkflow, taskFilterType, taskFilterValues]);
+
+  useEffect(() => {
+    if (activeTab !== 'tasks' || selectedTaskWorkflow === 'all') return;
+    const effProj = activeProject || '';
+    if (effProj) {
+      workflowApi
+        .getWorkflowTaskCustomFields(selectedTaskWorkflow, effProj)
+        .then((res) => {
+          if (res && typeof res === 'object' && !Array.isArray(res)) {
+            setCustomTaskFields(res);
+          }
+        })
+        .catch(() => {});
+    }
+    workflowApi
+      .getWorkflowTaskFilters(selectedTaskWorkflow, {
+        projectName: effProj,
+        queryType: taskFilterType,
+      })
+      .then((list) => {
+        setTaskFilterOptions(
+          list.map((item) => ({
+            label: item.name || item.key,
+            value: item.key,
+          }))
+        );
+      })
+      .catch(() => setTaskFilterOptions([]));
+  }, [activeTab, selectedTaskWorkflow, taskFilterType, activeProject]);
+
+  const handleToggleCustomField = async (fieldKey: string, checked: boolean) => {
+    const next = { ...customTaskFields, [fieldKey]: checked ? 1 : 0 };
+    setCustomTaskFields(next);
+    if (selectedTaskWorkflow === 'all' || !activeProject) return;
+    setSavingCustomFields(true);
+    try {
+      await workflowApi.setWorkflowTaskCustomFields(selectedTaskWorkflow, activeProject, next);
+      feedback.message.success('任务列表展示列已保存');
+    } catch {
+      feedback.message.error('保存自定义列失败');
+    } finally {
+      setSavingCustomFields(false);
+    }
+  };
 
   useEffect(() => {
     if (activeTab === 'tasks') {
@@ -291,6 +360,22 @@ export const PipelinesPage: React.FC = () => {
   const [triggerModalVisible, setTriggerModalVisible] = useState(false);
   const [triggerWorkflowName, setTriggerWorkflowName] = useState('');
 
+  // Trigger Config Drawer
+  const [triggerConfigDrawerOpen, setTriggerConfigDrawerOpen] = useState(false);
+  const [triggerConfigWorkflowName, setTriggerConfigWorkflowName] = useState('');
+
+  // Copy Workflow Modal
+  const [copyModalVisible, setCopyModalVisible] = useState(false);
+  const [copyingWorkflow, setCopyingWorkflow] = useState<WorkflowV4Item | null>(null);
+  const [copyForm] = Form.useForm();
+  const [copySubmitting, setCopySubmitting] = useState(false);
+
+  // Auto Generate Workflow by Env Modal
+  const [autoGenModalVisible, setAutoGenModalVisible] = useState(false);
+  const [autoGenEnvName, setAutoGenEnvName] = useState('');
+  const [autoGenLoading, setAutoGenLoading] = useState(false);
+  const [availableEnvs, setAvailableEnvs] = useState<Array<{ name: string; alias?: string }>>([]);
+
   // Create Modal
   const [createModalVisible, setCreateModalVisible] = useState(false);
   const [newWorkflowName, setNewWorkflowName] = useState('');
@@ -299,10 +384,13 @@ export const PipelinesPage: React.FC = () => {
   const loadWorkflows = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await workflowApi.getWorkflows(activeProject || '');
-      setWorkflows(list);
+      const list = globalReleaseMode
+        ? await workflowApi.getGlobalReleaseWorkflows(globalSearchKeyword.trim() || undefined).catch(() => workflowApi.getWorkflows(activeProject || ''))
+        : await workflowApi.getWorkflows(activeProject || '');
+      const normalized = Array.isArray(list) ? list : [];
+      setWorkflows(normalized);
       if (!isCreateRoute) {
-        setActiveWorkflow(list.length > 0 ? list[0] : null);
+        setActiveWorkflow(normalized.length > 0 ? normalized[0] : null);
       }
     } catch {
       setWorkflows([]);
@@ -311,7 +399,7 @@ export const PipelinesPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeProject, isCreateRoute]);
+  }, [activeProject, isCreateRoute, globalReleaseMode, globalSearchKeyword]);
 
   useEffect(() => {
     loadWorkflows();
@@ -396,6 +484,79 @@ export const PipelinesPage: React.FC = () => {
   const handleOpenTrigger = (name: string) => {
     setTriggerWorkflowName(name);
     setTriggerModalVisible(true);
+  };
+
+  const handleOpenTriggerConfig = (name: string) => {
+    setTriggerConfigWorkflowName(name);
+    setTriggerConfigDrawerOpen(true);
+  };
+
+  const handleOpenCopy = (record: WorkflowV4Item) => {
+    setCopyingWorkflow(record);
+    copyForm.setFieldsValue({
+      name: `${record.name}-copy`,
+      display_name: `${record.display_name || record.name}-副本`,
+    });
+    setCopyModalVisible(true);
+  };
+
+  const handleConfirmCopy = async (values: { name: string; display_name: string }) => {
+    if (!copyingWorkflow || !activeProject) return;
+    setCopySubmitting(true);
+    try {
+      const orig = await workflowApi.getWorkflow(copyingWorkflow.name, activeProject);
+      if (!orig) throw new Error('未能获取原始工作流配置');
+      const clonePayload: any = {
+        ...orig,
+        name: values.name.trim(),
+        display_name: values.display_name.trim(),
+        project: activeProject,
+      };
+      delete clonePayload.id;
+      delete clonePayload._id;
+      await workflowApi.createWorkflow(clonePayload);
+      feedback.message.success(`工作流 [${values.display_name}] 复制成功`);
+      setCopyModalVisible(false);
+      copyForm.resetFields();
+      await loadWorkflows();
+    } catch (err: any) {
+      feedback.message.error(err?.message || '复制工作流失败');
+    } finally {
+      setCopySubmitting(false);
+    }
+  };
+
+  const handleOpenAutoGen = async () => {
+    if (!activeProject) return;
+    try {
+      const envs: any = await environmentApi.getEnvironments(activeProject);
+      const list = Array.isArray(envs) ? envs : [];
+      setAvailableEnvs(list);
+      if (list.length > 0) {
+        setAutoGenEnvName(list[0].name);
+      }
+      setAutoGenModalVisible(true);
+    } catch (err: any) {
+      feedback.message.error(err?.message || '获取项目环境失败');
+    }
+  };
+
+  const handleConfirmAutoGen = async () => {
+    if (!activeProject || !autoGenEnvName) {
+      feedback.message.warning('请选择目标环境');
+      return;
+    }
+    setAutoGenLoading(true);
+    try {
+      await workflowApi.autoGenerateWorkflow(activeProject, autoGenEnvName);
+      feedback.message.success(`已根据环境 [${autoGenEnvName}] 自动生成交付工作流！`);
+      setAutoGenModalVisible(false);
+      await loadWorkflows();
+    } catch (err: any) {
+      feedback.message.error(err?.message || '自动生成工作流失败');
+    } finally {
+      setAutoGenLoading(false);
+    }
   };
 
   const handleOpenDAG = (wf: WorkflowV4Item) => {
@@ -579,6 +740,22 @@ export const PipelinesPage: React.FC = () => {
         >
           编排画布
         </Button>,
+        <Button
+          key="trigger"
+          type="link"
+          icon={<ThunderboltOutlined />}
+          onClick={() => handleOpenTriggerConfig(record.name)}
+        >
+          触发器
+        </Button>,
+        <Button
+          key="copy"
+          type="link"
+          icon={<CopyOutlined />}
+          onClick={() => handleOpenCopy(record)}
+        >
+          复制
+        </Button>,
         <Popconfirm
           key="delete"
           title="确定删除该工作流？"
@@ -614,6 +791,14 @@ export const PipelinesPage: React.FC = () => {
           </Col>
           <Col>
             <Space orientation="horizontal">
+              {activeProject && !isGlobalRoute && (
+                <Button
+                  icon={<SyncOutlined />}
+                  onClick={handleOpenAutoGen}
+                >
+                  按环境自动生成
+                </Button>
+              )}
               <Button
                 type="primary"
                 icon={<PlusOutlined />}
@@ -711,6 +896,26 @@ export const PipelinesPage: React.FC = () => {
                   options={{ density: false, fullScreen: true, reload: true, setting: false }}
                   loading={loading}
                   toolBarRender={() => [
+                    globalReleaseMode && (
+                      <Input.Search
+                        key="global-kw"
+                        size="small"
+                        allowClear
+                        placeholder="检索全局发布工作流"
+                        style={{ width: 200 }}
+                        value={globalSearchKeyword}
+                        onChange={(e) => setGlobalSearchKeyword(e.target.value)}
+                        onSearch={() => void loadWorkflows()}
+                      />
+                    ),
+                    <Button
+                      key="global-release-toggle"
+                      size="small"
+                      type={globalReleaseMode ? 'primary' : 'default'}
+                      onClick={() => setGlobalReleaseMode(!globalReleaseMode)}
+                    >
+                      {globalReleaseMode ? '全局发布工作流 (已启用)' : '全局发布工作流'}
+                    </Button>,
                     <Button
                       key="fav-filter"
                       size="small"
@@ -720,7 +925,7 @@ export const PipelinesPage: React.FC = () => {
                     >
                       仅看收藏
                     </Button>,
-                  ]}
+                  ].filter(Boolean)}
                   dataSource={workflows.filter((w) => {
                     if (favoriteOnly && !w.isFavorite) return false;
                     if (isGlobalRoute && selectedProjectFilter !== 'all') {
@@ -753,6 +958,79 @@ export const PipelinesPage: React.FC = () => {
                 loading={tasksLoading}
                 dataSource={tasks}
                 toolBarRender={() => [
+                  <Space key="task-filters" size={8} wrap>
+                    <Select
+                      size="small"
+                      value={selectedTaskWorkflow}
+                      onChange={(val) => {
+                        setSelectedTaskWorkflow(val);
+                        setTaskFilterValues([]);
+                      }}
+                      style={{ width: 180 }}
+                      options={[
+                        { label: '全部工作流', value: 'all' },
+                        ...workflows.map((w) => ({
+                          label: w.display_name || w.name,
+                          value: w.name,
+                        })),
+                      ]}
+                    />
+                    {selectedTaskWorkflow !== 'all' && (
+                      <>
+                        <Select
+                          size="small"
+                          value={taskFilterType}
+                          onChange={(val) => {
+                            setTaskFilterType(val);
+                            setTaskFilterValues([]);
+                          }}
+                          style={{ width: 110 }}
+                          options={[
+                            { label: '触发人', value: 'creator' },
+                            { label: '任务状态', value: 'status' },
+                            { label: '服务名称', value: 'serviceName' },
+                          ]}
+                        />
+                        <Select
+                          size="small"
+                          mode="multiple"
+                          allowClear
+                          placeholder="按条件筛选"
+                          value={taskFilterValues}
+                          onChange={(vals) => setTaskFilterValues(vals)}
+                          options={taskFilterOptions}
+                          style={{ minWidth: 160 }}
+                        />
+                        <Popover
+                          trigger="click"
+                          title="自定义任务列表显示列"
+                          content={
+                            <Space orientation="vertical" size={6}>
+                              {[
+                                { key: 'status', label: '状态' },
+                                { key: 'remark', label: '备注' },
+                                { key: 'executor', label: '触发人' },
+                                { key: 'duration', label: '持续时间' },
+                              ].map((col) => (
+                                <Checkbox
+                                  key={col.key}
+                                  disabled={savingCustomFields}
+                                  checked={customTaskFields[col.key] !== 0}
+                                  onChange={(e) => void handleToggleCustomField(col.key, e.target.checked)}
+                                >
+                                  {col.label}
+                                </Checkbox>
+                              ))}
+                            </Space>
+                          }
+                        >
+                          <Button size="small" icon={<SettingOutlined />}>
+                            自定义列
+                          </Button>
+                        </Popover>
+                      </>
+                    )}
+                  </Space>,
                   <Space key="sse-status" size="middle" style={{ marginRight: 8 }}>
                     <Badge
                       status={sseConnected ? 'processing' : 'default'}
@@ -798,68 +1076,84 @@ export const PipelinesPage: React.FC = () => {
                     key: 'project_name',
                     render: (p) => <Tag color="blue">{String(p || '-')}</Tag>,
                   },
-                  {
-                    title: '状态',
-                    dataIndex: 'status',
-                    key: 'status',
-                    render: (s) => {
-                      const map: Record<string, { color: string; text: string }> = {
-                        passed: { color: 'success', text: '成功' },
-                        running: { color: 'processing', text: '执行中' },
-                        failed: { color: 'error', text: '失败' },
-                        waiting: { color: 'warning', text: '等待审批' },
-                        wait_for_approval: { color: 'warning', text: '等待审批' },
-                        pause: { color: 'warning', text: '挂起' },
-                        cancelled: { color: 'default', text: '已取消' },
-                        timeout: { color: 'error', text: '超时' },
-                      };
-                      const m = map[String(s)] || { color: 'default', text: String(s || '未知') };
-                      return <Tag color={m.color}>{m.text}</Tag>;
-                    },
-                  },
-                  {
-                    title: '备注',
-                    dataIndex: 'remark',
-                    key: 'remark',
-                    ellipsis: true,
-                    render: (r) =>
-                      r ? (
-                        <Text type="secondary">{String(r)}</Text>
-                      ) : (
-                        <Text type="secondary">-</Text>
-                      ),
-                  },
-                  {
-                    title: '触发人',
-                    dataIndex: 'task_creator',
-                    key: 'task_creator',
-                    render: (c) => <Text type="secondary">{String(c || '-')}</Text>,
-                  },
+                  ...(selectedTaskWorkflow === 'all' || customTaskFields.status !== 0
+                    ? [
+                        {
+                          title: '状态',
+                          dataIndex: 'status',
+                          key: 'status',
+                          render: (s: unknown) => {
+                            const map: Record<string, { color: string; text: string }> = {
+                              passed: { color: 'success', text: '成功' },
+                              running: { color: 'processing', text: '执行中' },
+                              failed: { color: 'error', text: '失败' },
+                              waiting: { color: 'warning', text: '等待审批' },
+                              wait_for_approval: { color: 'warning', text: '等待审批' },
+                              pause: { color: 'warning', text: '挂起' },
+                              cancelled: { color: 'default', text: '已取消' },
+                              timeout: { color: 'error', text: '超时' },
+                            };
+                            const m = map[String(s)] || { color: 'default', text: String(s || '未知') };
+                            return <Tag color={m.color}>{m.text}</Tag>;
+                          },
+                        },
+                      ]
+                    : []),
+                  ...(selectedTaskWorkflow === 'all' || customTaskFields.remark !== 0
+                    ? [
+                        {
+                          title: '备注',
+                          dataIndex: 'remark',
+                          key: 'remark',
+                          ellipsis: true,
+                          render: (r: unknown) =>
+                            r ? (
+                              <Text type="secondary">{String(r)}</Text>
+                            ) : (
+                              <Text type="secondary">-</Text>
+                            ),
+                        },
+                      ]
+                    : []),
+                  ...(selectedTaskWorkflow === 'all' || customTaskFields.executor !== 0
+                    ? [
+                        {
+                          title: '触发人',
+                          dataIndex: 'task_creator',
+                          key: 'task_creator',
+                          render: (c: unknown) => <Text type="secondary">{String(c || '-')}</Text>,
+                        },
+                      ]
+                    : []),
                   {
                     title: '创建时间',
                     dataIndex: 'create_time',
                     key: 'create_time',
                     render: (t) => (t ? new Date(Number(t) * 1000).toLocaleString() : '-'),
                   },
-                  {
-                    title: '持续时间',
-                    key: 'duration',
-                    width: 110,
-                    render: (_, record) => {
-                      if (!record.start_time) return <Text type="secondary">-</Text>;
-                      const end = record.end_time || Math.floor(Date.now() / 1000);
-                      const sec = Math.max(0, Number(end) - Number(record.start_time));
-                      if (sec < 60) return <Text type="secondary">{sec}s</Text>;
-                      const m = Math.floor(sec / 60);
-                      const s = sec % 60;
-                      if (m < 60) return <Text type="secondary">{m}m {s}s</Text>;
-                      return (
-                        <Text type="secondary">
-                          {Math.floor(m / 60)}h {m % 60}m
-                        </Text>
-                      );
-                    },
-                  },
+                  ...(selectedTaskWorkflow === 'all' || customTaskFields.duration !== 0
+                    ? [
+                        {
+                          title: '持续时间',
+                          key: 'duration',
+                          width: 110,
+                          render: (_: unknown, record: WorkflowTaskPreview) => {
+                            if (!record.start_time) return <Text type="secondary">-</Text>;
+                            const end = record.end_time || Math.floor(Date.now() / 1000);
+                            const sec = Math.max(0, Number(end) - Number(record.start_time));
+                            if (sec < 60) return <Text type="secondary">{sec}s</Text>;
+                            const m = Math.floor(sec / 60);
+                            const s = sec % 60;
+                            if (m < 60) return <Text type="secondary">{m}m {s}s</Text>;
+                            return (
+                              <Text type="secondary">
+                                {Math.floor(m / 60)}h {m % 60}m
+                              </Text>
+                            );
+                          },
+                        },
+                      ]
+                    : []),
                   {
                     title: '操作',
                     key: 'action',
@@ -1082,6 +1376,83 @@ export const PipelinesPage: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
+      </Modal>
+
+      {/* Trigger Configuration Drawer */}
+      <WorkflowTriggerConfigDrawer
+        open={triggerConfigDrawerOpen}
+        onClose={() => setTriggerConfigDrawerOpen(false)}
+        workflowName={triggerConfigWorkflowName}
+        projectName={activeProject || ''}
+      />
+
+      {/* Copy Workflow Modal */}
+      <Modal
+        title={`复制工作流 [${copyingWorkflow?.display_name || copyingWorkflow?.name}]`}
+        open={copyModalVisible}
+        onOk={() => copyForm.submit()}
+        onCancel={() => {
+          setCopyModalVisible(false);
+          copyForm.resetFields();
+        }}
+        confirmLoading={copySubmitting}
+        okText="确认复制"
+        cancelText="取消"
+      >
+        <Form
+          form={copyForm}
+          layout="vertical"
+          onFinish={handleConfirmCopy}
+          style={{ marginTop: 16 }}
+        >
+          <Form.Item
+            name="name"
+            label="新工作流标识"
+            rules={[
+              { required: true, message: '请输入新工作流标识' },
+              { pattern: /^[a-z0-9-]+$/, message: '仅支持小写字母、数字和中划线' },
+            ]}
+          >
+            <Input placeholder="例如: service-deploy-copy" />
+          </Form.Item>
+          <Form.Item
+            name="display_name"
+            label="新工作流显示名"
+            rules={[{ required: true, message: '请输入新工作流显示名' }]}
+          >
+            <Input placeholder="例如: 生产部署流水线-副本" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* Auto Generate Workflow Modal */}
+      <Modal
+        title="按环境自动生成工作流"
+        open={autoGenModalVisible}
+        onOk={handleConfirmAutoGen}
+        onCancel={() => setAutoGenModalVisible(false)}
+        confirmLoading={autoGenLoading}
+        okText="自动生成"
+        cancelText="取消"
+      >
+        <div style={{ marginTop: 16 }}>
+          <Text type="secondary" style={{ display: 'block', marginBottom: 12 }}>
+            根据指定环境中的服务组件与镜像构建定义，自动创建一套包含构建、部署、测试的标准化交付工作流。
+          </Text>
+          <div style={{ marginBottom: 6, fontWeight: 500 }}>
+            <span style={{ color: '#ff4d4f' }}>* </span>选择目标环境:
+          </div>
+          <Select
+            style={{ width: '100%' }}
+            placeholder="请选择环境"
+            value={autoGenEnvName}
+            onChange={(val) => setAutoGenEnvName(val)}
+            options={availableEnvs.map((e) => ({
+              label: `${e.alias || e.name} (${e.name})`,
+              value: e.name,
+            }))}
+          />
         </div>
       </Modal>
     </div>

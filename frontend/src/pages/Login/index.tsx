@@ -12,7 +12,7 @@ import {
   RocketOutlined,
   DownloadOutlined,
 } from '@ant-design/icons';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom';
 import { authApi } from '../../api/auth';
 import { useAuthStore } from '../../stores/auth';
 import { feedback } from '../../utils/feedback';
@@ -117,17 +117,22 @@ export const LoginPage: React.FC = () => {
   }, [resetMode]);
 
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams] = useSearchParams();
   const setAuth = useAuthStore((state) => state.setAuth);
   const setRoles = useAuthStore((state) => state.setRoles);
   const idToken = searchParams.get('idtoken') || '';
 
-  // /signin?idtoken=<jwt> — password-reset link from the retrieve email
+  // /signin?idtoken=<jwt> 或 /v1/reset、/v1/retrieve — 密码重置与找回深链承接
   React.useEffect(() => {
-    if (idToken) {
+    if (idToken || location.pathname.endsWith('/reset')) {
       setResetMode(true);
+    } else if (location.pathname.endsWith('/retrieve')) {
+      setRetrieveStep('input');
+      setRetrieveResult(null);
+      setRetrieveModalOpen(true);
     }
-  }, [idToken]);
+  }, [idToken, location.pathname]);
 
   // /mfa-enroll?mfa_challenge_token=...&required_action=enroll|verify — MFA 挑战回链（第三方登录等场景）
   const routeMfaChallenge = searchParams.get('mfa_challenge_token') || '';

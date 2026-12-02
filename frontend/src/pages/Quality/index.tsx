@@ -27,7 +27,7 @@ import {
   Tabs,
   Popconfirm,
 } from 'antd';
-import { Line } from '@ant-design/plots';
+import { Line, Column } from '@ant-design/plots';
 import {
   CheckCircleOutlined,
   PlayCircleOutlined,
@@ -49,6 +49,8 @@ import {
   ShareAltOutlined,
   FullscreenOutlined,
   ExportOutlined,
+  FolderOpenOutlined,
+  DownloadOutlined,
 } from '@ant-design/icons';
 import http from '../../api/client';
 import statApi, {
@@ -163,7 +165,8 @@ export const QualityCenterPage: React.FC = () => {
   const [testAverageList, setTestAverageList] = useState<DailyAverageDurationItem[]>([]);
   const [testHealth, setTestHealth] = useState<TestHealthResp>({ totalSuccess: 0, totalFailure: 0 });
   const [testTrend, setTestTrend] = useState<Array<{ date: string; totalSuccess: number; totalFailure: number; successRate: number }>>([]);
-  const [activeTestChartTab, setActiveTestChartTab] = useState<'passRate' | 'averageDuration'>('passRate');
+  const [testCountTrend, setTestCountTrend] = useState<Array<{ date: string; status: string; count: number }>>([]);
+  const [activeTestChartTab, setActiveTestChartTab] = useState<'passRate' | 'averageDuration' | 'testCount'>('passRate');
 
   // 部署与回滚质量（stat/v2/quality/deploy|rollback，GET 查询形式）
   const [deployHealth, setDeployHealth] = useState<{ success: number; failure: number }>({ success: 0, failure: 0 });
@@ -240,7 +243,7 @@ export const QualityCenterPage: React.FC = () => {
     const start = end - (buildRange === '7d' ? 7 : buildRange === '30d' ? 30 : 90) * 86400;
     const body = { startDate: start, endDate: end, productNames: activeProject ? [activeProject] : [] };
     try {
-      const [trendRes, avgRes, healthRes] = await Promise.allSettled([
+      const [trendRes, avgRes, healthRes, countRes] = await Promise.allSettled([
         http.post<Array<{ date: string; totalSuccess: number; totalFailure: number; successRate: number }>>(
           '/api/aslan/stat/v2/quality/test/dailyHealthTrend',
           { start_time: start, end_time: end, projects: activeProject ? [activeProject] : [] },
@@ -248,14 +251,29 @@ export const QualityCenterPage: React.FC = () => {
         ),
         statApi.getTestAverageMeasure(body),
         statApi.getTestHealthMeasure(body),
+        statApi.getQualityTestTrend(body),
       ]);
       setTestTrend(trendRes.status === 'fulfilled' && Array.isArray(trendRes.value) ? trendRes.value : []);
       setTestAverageList(avgRes.status === 'fulfilled' && Array.isArray(avgRes.value) ? avgRes.value : []);
       setTestHealth(healthRes.status === 'fulfilled' && healthRes.value ? healthRes.value : { totalSuccess: 0, totalFailure: 0 });
+      if (countRes.status === 'fulfilled' && countRes.value && Array.isArray((countRes.value as { sum?: unknown[] }).sum)) {
+        const sumList = (countRes.value as { sum: Array<{ day: number; success?: number; failure?: number; timeout?: number }> }).sum;
+        const points: Array<{ date: string; status: string; count: number }> = [];
+        sumList.forEach((item) => {
+          const d = item.day ? new Date(item.day * 1000).toISOString().slice(5, 10) : '-';
+          points.push({ date: d, status: '成功', count: Number(item.success || 0) });
+          points.push({ date: d, status: '失败', count: Number(item.failure || 0) });
+          points.push({ date: d, status: '超时', count: Number(item.timeout || 0) });
+        });
+        setTestCountTrend(points);
+      } else {
+        setTestCountTrend([]);
+      }
     } catch {
       setTestTrend([]);
       setTestAverageList([]);
       setTestHealth({ totalSuccess: 0, totalFailure: 0 });
+      setTestCountTrend([]);
     }
   }, [activeProject, buildRange]);
 
@@ -328,7 +346,9 @@ export const QualityCenterPage: React.FC = () => {
   const [taskLogs, setTaskLogs] = useState<string[]>([]);
   const [sseConnected, setSseConnected] = useState<boolean>(false);
   const [htmlReportModalOpen, setHtmlReportModalOpen] = useState(false);
-  const [activeReportTab, setActiveReportTab] = useState<'overview' | 'junit' | 'html'>('overview');
+  const [activeReportTab, setActiveReportTab] = useState<'overview' | 'junit' | 'html' | 'workspace'>('overview');
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
+  const [latestItReport, setLatestItReport] = useState<unknown>(null);
 
   const getHtmlReportUrl = useCallback(() => {
     if (!reportTask || !detailTest) return '';
@@ -431,16 +451,27 @@ export const QualityCenterPage: React.FC = () => {
       setTaskDetail(null);
       setTaskEvents([]);
       setJunitSuites([]);
+      setWorkspaceFiles([]);
+      setLatestItReport(null);
       const base = `/api/aslan/testing/testtask`;
       const qs = `projectName=${encodeURIComponent(projectNameForTask)}&testName=${encodeURIComponent(detailTest.name)}&taskID=${taskId}`;
-      const [detail, events, report] = await Promise.all([
+      const [detail, events, report, wsRes, itRes] = await Promise.all([
         http.get<Record<string, unknown>>(`${base}/detail?${qs}`, { skipErrorHandler: true }).catch(() => null),
         http.get<Array<{ event_type: string; time: string; message: string }>>(`${base}/events?${qs}`, { skipErrorHandler: true }).catch(() => []),
         http.get<JUnitSuite[]>(`${base}/report?${qs}`, { skipErrorHandler: true }).catch(() => []),
+        logApi.getTestingWorkspace(detailTest.name, taskId, projectNameForTask, `${detailTest.name}-job`).catch(() => null),
+        logApi.getTestingItReport(detailTest.name, projectNameForTask).catch(() => null),
       ]);
       setTaskDetail(detail && typeof detail === 'object' ? detail : null);
       setTaskEvents(Array.isArray(events) ? events : []);
       setJunitSuites(Array.isArray(report) ? report : []);
+      const wsFiles = Array.isArray((wsRes as { file_names?: unknown[] } | null)?.file_names)
+        ? ((wsRes as { file_names: string[] }).file_names)
+        : Array.isArray(wsRes)
+        ? (wsRes as unknown[]).map((item) => (typeof item === 'string' ? item : String((item as { name?: string })?.name || '')))
+        : [];
+      setWorkspaceFiles(wsFiles.filter(Boolean));
+      setLatestItReport(itRes);
       setReportLoading(false);
     },
     [detailTest, projectName]
@@ -1117,10 +1148,11 @@ export const QualityCenterPage: React.FC = () => {
           <Segmented
             size="small"
             value={activeTestChartTab}
-            onChange={(v) => setActiveTestChartTab(v as 'passRate' | 'averageDuration')}
+            onChange={(v) => setActiveTestChartTab(v as 'passRate' | 'averageDuration' | 'testCount')}
             options={[
               { label: '测试健康趋势 (%)', value: 'passRate' },
               { label: '测试平均耗时 (秒)', value: 'averageDuration' },
+              { label: '执行次数分布', value: 'testCount' },
             ]}
           />
         }
@@ -1179,6 +1211,22 @@ export const QualityCenterPage: React.FC = () => {
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
               description={`${buildRange === '7d' ? '近 7 天' : buildRange === '30d' ? '近 30 天' : '近 90 天'}暂无测试趋势数据`}
+            />
+          )
+        ) : activeTestChartTab === 'testCount' ? (
+          testCountTrend.length > 0 ? (
+            <Column
+              data={testCountTrend}
+              xField="date"
+              yField="count"
+              colorField="status"
+              stack
+              height={240}
+            />
+          ) : (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={`${buildRange === '7d' ? '近 7 天' : buildRange === '30d' ? '近 30 天' : '近 90 天'}暂无测试执行次数趋势数据`}
             />
           )
         ) : testAverageList.length > 0 ? (
@@ -1982,7 +2030,7 @@ export const QualityCenterPage: React.FC = () => {
         ) : (
           <Tabs
             activeKey={activeReportTab}
-            onChange={(k) => setActiveReportTab(k as 'overview' | 'junit' | 'html')}
+            onChange={(k) => setActiveReportTab(k as 'overview' | 'junit' | 'html' | 'workspace')}
             items={[
               {
                 key: 'overview',
@@ -2199,6 +2247,75 @@ export const QualityCenterPage: React.FC = () => {
                       </div>
                     ) : (
                       <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="未生成 HTML 报告" />
+                    )}
+                  </div>
+                ),
+              },
+              {
+                key: 'workspace',
+                label: (
+                  <Space size={4}>
+                    <FolderOpenOutlined />
+                    <span>工作空间与产物 ({workspaceFiles.length})</span>
+                  </Space>
+                ),
+                children: (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    <Card size="small" title="工作区产物文件">
+                      {workspaceFiles.length > 0 ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {workspaceFiles.map((fileName) => {
+                            const proj = detailTest?.product_name || projectName || '';
+                            const downloadHref = `/api/aslan/testing/testtask/artifact?projectName=${encodeURIComponent(proj)}&testName=${encodeURIComponent(reportTask?.name || '')}&taskID=${encodeURIComponent(String(reportTask?.taskId ?? ''))}&fileName=${encodeURIComponent(fileName)}`;
+                            return (
+                              <div
+                                key={fileName}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  padding: '6px 10px',
+                                  background: '#fafafa',
+                                  borderRadius: 6,
+                                  border: '1px solid #f0f0f0',
+                                }}
+                              >
+                                <Text code>{fileName}</Text>
+                                <Button
+                                  size="small"
+                                  type="link"
+                                  icon={<DownloadOutlined />}
+                                  href={downloadHref}
+                                  target="_blank"
+                                >
+                                  下载产物
+                                </Button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前测试任务暂无可下载工作区产物" />
+                      )}
+                    </Card>
+                    {Boolean(latestItReport) && (
+                      <Card size="small" title="关联服务最新集成测试报告 (IT Report)">
+                        <pre
+                          style={{
+                            background: '#f8fafc',
+                            padding: 12,
+                            borderRadius: 6,
+                            fontSize: 12,
+                            maxHeight: 240,
+                            overflow: 'auto',
+                            margin: 0,
+                          }}
+                        >
+                          {typeof latestItReport === 'string'
+                            ? latestItReport
+                            : JSON.stringify(latestItReport, null, 2)}
+                        </pre>
+                      </Card>
                     )}
                   </div>
                 ),

@@ -22,6 +22,10 @@ import {
   Timeline,
   Calendar,
   Segmented,
+  Select,
+  Row,
+  Col,
+  Divider,
 } from 'antd';
 import {
   ScheduleOutlined,
@@ -36,12 +40,20 @@ import {
   FileTextOutlined,
   SafetyOutlined,
   UnorderedListOutlined,
+  ClockCircleOutlined,
+  TeamOutlined,
 } from '@ant-design/icons';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
-import { releasePlanApi, type ReleasePlanItem, type ReleaseJobItem } from '../../api/releasePlan';
+import {
+  releasePlanApi,
+  STANDARD_RELEASE_PLAN_PRESET_JOBS,
+  type ReleasePlanItem,
+  type ReleaseJobItem,
+} from '../../api/releasePlan';
+import templateApi, { templateCrudApi } from '../../api/template';
 import { feedback } from '../../utils/feedback';
 import { useAuthStore } from '../../stores/auth';
 
@@ -78,7 +90,7 @@ const readOnlyJobStatus = (status?: string) =>
   ['success', 'skipped', 'cancelled'].includes(String(status || ''));
 
 export const ReleasePlanPage: React.FC = () => {
-  const { userInfo } = useAuthStore();
+  const { userInfo, token } = useAuthStore();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const targetId = searchParams.get('id') || searchParams.get('name');
@@ -96,6 +108,50 @@ export const ReleasePlanPage: React.FC = () => {
   const [createModalVisible, setCreateModalVisible] = useState<boolean>(false);
   const [creating, setCreating] = useState<boolean>(false);
   const [form] = Form.useForm();
+  const [planTemplates, setPlanTemplates] = useState<Array<{ id: string; name: string }>>([]);
+  const [loadingPlanTemplate, setLoadingPlanTemplate] = useState<boolean>(false);
+
+  const loadPresetFourStages = () => {
+    form.setFieldValue(
+      'jobs',
+      STANDARD_RELEASE_PLAN_PRESET_JOBS.map((item) => ({
+        name: item.name,
+        type: item.type,
+        content: item.spec?.content || '',
+      }))
+    );
+    feedback.message.success('已加载官方标准 4 阶段发布骨架');
+  };
+
+  useEffect(() => {
+    if (!createModalVisible) return;
+    templateApi
+      .getReleasePlanTemplates()
+      .then((list) => setPlanTemplates((list || []).map((t) => ({ id: t.id, name: t.name }))))
+      .catch(() => setPlanTemplates([]));
+  }, [createModalVisible]);
+
+  const handleSelectPlanTemplate = async (templateId?: string) => {
+    if (!templateId) return;
+    setLoadingPlanTemplate(true);
+    try {
+      const detail = await templateCrudApi.getReleasePlanTemplateDetail(templateId);
+      const jobs = Array.isArray(detail?.jobs) ? detail.jobs : [];
+      form.setFieldValue(
+        'jobs',
+        jobs.map((j) => ({
+          name: j.name,
+          type: j.type || 'text',
+          content: String((j.spec as { content?: string })?.content || ''),
+        }))
+      );
+      feedback.message.success('已从发布计划模板填充任务阶段');
+    } catch {
+      feedback.message.error('加载发布计划模板详情失败');
+    } finally {
+      setLoadingPlanTemplate(false);
+    }
+  };
 
   // Hook Settings Modal state
   const [hookModalVisible, setHookModalVisible] = useState<boolean>(false);
@@ -120,6 +176,11 @@ export const ReleasePlanPage: React.FC = () => {
   const [logsModalOpen, setLogsModalOpen] = useState<boolean>(false);
   const [planLogs, setPlanLogs] = useState<any[]>([]);
   const [logsLoading, setLogsLoading] = useState<boolean>(false);
+  // 定时执行与协同编辑会话状态
+  const [scheduleModalOpen, setScheduleModalOpen] = useState<boolean>(false);
+  const [scheduleDateTime, setScheduleDateTime] = useState<Dayjs | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState<boolean>(false);
+  const [collabGroups, setCollabGroups] = useState<Array<{ section_name?: string; editors?: Array<{ user_name?: string; account?: string }> }>>([]);
 
   const fetchPlans = useCallback(async (mode: 'list' | 'calendar' = viewMode, month: Dayjs = calendarMonth) => {
     setLoading(true);
@@ -230,17 +291,27 @@ export const ReleasePlanPage: React.FC = () => {
       setCreating(true);
 
       const range = values.timeRange;
-      const startTime = range && range[0] ? range[0].format('YYYY-MM-DD HH:mm') : undefined;
-      const endTime = range && range[1] ? range[1].format('YYYY-MM-DD HH:mm') : undefined;
+      const startTimeUnix = range && range[0] ? range[0].unix() : undefined;
+      const endTimeUnix = range && range[1] ? range[1].unix() : undefined;
+      const rawJobs = Array.isArray(values.jobs) ? values.jobs : [];
+      const jobs: ReleaseJobItem[] = rawJobs
+        .filter((j: { name?: string }) => Boolean(j?.name?.trim()))
+        .map((j: { name: string; type?: string; content?: string }, idx: number) => ({
+          id: `job-${Date.now()}-${idx}`,
+          name: j.name.trim(),
+          type: j.type || 'text',
+          manager: values.manager || userInfo?.account || 'admin',
+          spec: j.type === 'workflow' ? {} : { content: j.content || '', remark: '' },
+        }));
 
       const payload: Partial<ReleasePlanItem> = {
         name: values.name,
         description: values.description,
         manager: values.manager || userInfo?.account || 'admin',
-        start_time: startTime,
-        end_time: endTime,
-        release_time: endTime ? `${startTime || ''} ~ ${endTime}` : undefined,
+        start_time: startTimeUnix,
+        end_time: endTimeUnix,
         status: 'planning',
+        jobs,
       };
 
       await releasePlanApi.createPlan(payload);
@@ -282,16 +353,72 @@ export const ReleasePlanPage: React.FC = () => {
     }
   }, []);
 
-  // Drawer 打开或活跃计划变化时拉取实时数据
+  // Drawer 打开或活跃计划变化时拉取实时数据并建立协同 WS 订阅
   useEffect(() => {
     const planId = activePlan?.id || activePlan?._id || '';
-    if (detailDrawerVisible && planId) {
-      loadPlanDetail(planId);
-    }
-    if (!detailDrawerVisible) {
+    if (!detailDrawerVisible || !planId) {
       setPlanDetail(null);
+      setCollabGroups([]);
+      return;
     }
-  }, [detailDrawerVisible, activePlan, loadPlanDetail]);
+    loadPlanDetail(planId);
+    releasePlanApi
+      .getCollaborationEditors(planId)
+      .then((snap) => {
+        if (Array.isArray(snap?.groups)) {
+          setCollabGroups(snap.groups);
+        }
+      })
+      .catch(() => {});
+
+    let ws: WebSocket | null = null;
+    try {
+      ws = new WebSocket(releasePlanApi.getCollaborationWsUrl(planId, token || undefined));
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(String(event.data || '{}'));
+          if (msg?.type === 'snapshot' && Array.isArray(msg?.snapshot?.groups)) {
+            setCollabGroups(msg.snapshot.groups);
+          }
+        } catch {
+          // 忽略非 JSON 心跳或控制帧
+        }
+      };
+      ws.onerror = () => {
+        // 社区后端未启用协同 WS 时静默降级
+      };
+    } catch {
+      ws = null;
+    }
+
+    return () => {
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close();
+      }
+    };
+  }, [detailDrawerVisible, activePlan, loadPlanDetail, token]);
+
+  const handleSaveScheduleExecute = async (executeUnix: number) => {
+    const targetPlan = planDetail || activePlan;
+    const planId = targetPlan?.id || targetPlan?._id || '';
+    if (!planId) return;
+    setSavingSchedule(true);
+    try {
+      const startTs = toUnixSeconds(targetPlan?.start_time);
+      const endTs = toUnixSeconds(targetPlan?.end_time);
+      await releasePlanApi.scheduleExecuteReleasePlan(planId, executeUnix, startTs, endTs);
+      feedback.message.success(executeUnix > 0 ? '定时执行时间已设置' : '已取消定时执行');
+      setScheduleModalOpen(false);
+      await loadPlanDetail(planId);
+      fetchPlans();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        || (err instanceof Error ? err.message : '设置定时执行时间失败');
+      feedback.message.error(msg);
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
 
   const runJobAction = async (
     job: ReleaseJobItem,
@@ -666,33 +793,122 @@ export const ReleasePlanPage: React.FC = () => {
         confirmLoading={creating}
         okText="立即创建"
         cancelText="取消"
-        width={560}
+        width={680}
+        destroyOnHidden
       >
         <Form
           form={form}
           layout="vertical"
           style={{ marginTop: 16 }}
-          initialValues={{ manager: userInfo?.account || 'admin' }}
+          initialValues={{
+            manager: userInfo?.account || 'admin',
+            jobs: STANDARD_RELEASE_PLAN_PRESET_JOBS.map((item) => ({
+              name: item.name,
+              type: item.type,
+              content: item.spec?.content || '',
+            })),
+          }}
         >
-          <Form.Item
-            name="name"
-            label="计划标识名称"
-            rules={[{ required: true, message: '请输入发布计划名称' }]}
-          >
-            <Input placeholder="例如: 2026Q3-核心微服务大版本上线" />
-          </Form.Item>
+          <Row gutter={16}>
+            <Col span={12}>
+              <Form.Item
+                name="name"
+                label="计划标识名称"
+                rules={[{ required: true, message: '请输入发布计划名称' }]}
+              >
+                <Input placeholder="例如: 2026Q3-核心微服务大版本上线" />
+              </Form.Item>
+            </Col>
+            <Col span={12}>
+              <Form.Item name="manager" label="主负责人">
+                <Input placeholder="输入负责人姓名或邮箱" />
+              </Form.Item>
+            </Col>
+          </Row>
 
-          <Form.Item name="manager" label="主负责人">
-            <Input placeholder="输入负责人姓名或邮箱" />
-          </Form.Item>
-
-          <Form.Item name="timeRange" label="计划发布时间窗口">
-            <RangePicker showTime style={{ width: '100%' }} format="YYYY-MM-DD HH:mm" />
-          </Form.Item>
+          <Row gutter={16}>
+            <Col span={14}>
+              <Form.Item name="timeRange" label="计划发布时间窗口">
+                <RangePicker showTime style={{ width: '100%' }} format="YYYY-MM-DD HH:mm" />
+              </Form.Item>
+            </Col>
+            <Col span={10}>
+              <Form.Item name="template_id" label="从发布模板加载 (可选)">
+                <Select
+                  allowClear
+                  loading={loadingPlanTemplate}
+                  placeholder="选择发布计划模板"
+                  options={planTemplates.map((t) => ({ label: t.name, value: t.id }))}
+                  onChange={handleSelectPlanTemplate}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
 
           <Form.Item name="description" label="计划目标与变更说明">
-            <TextArea rows={3} placeholder="简述本次版本发布的核心业务功能、上下游依赖与风险预案" />
+            <TextArea rows={2} placeholder="简述本次版本发布的核心业务功能、上下游依赖与风险预案" />
           </Form.Item>
+
+          <Divider titlePlacement="left" style={{ margin: '8px 0 12px' }}>
+            <Space size={12}>
+              <Text strong style={{ fontSize: 13 }}>发布内容与阶段分类</Text>
+              <Button type="link" size="small" style={{ padding: 0 }} onClick={loadPresetFourStages}>
+                重置为官方标准 4 阶段（中间件变更 / 服务变更 / 发布验证 / 回滚策略）
+              </Button>
+            </Space>
+          </Divider>
+
+          <Form.List name="jobs">
+            {(fields, { add, remove }) => (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {fields.map(({ key, name, ...restField }) => (
+                  <Row gutter={8} key={key} align="middle">
+                    <Col span={7}>
+                      <Form.Item
+                        {...restField}
+                        name={[name, 'name']}
+                        rules={[{ required: true, message: '阶段名称' }]}
+                        style={{ marginBottom: 0 }}
+                      >
+                        <Input placeholder="阶段名称" />
+                      </Form.Item>
+                    </Col>
+                    <Col span={6}>
+                      <Form.Item
+                        {...restField}
+                        name={[name, 'type']}
+                        initialValue="text"
+                        style={{ marginBottom: 0 }}
+                      >
+                        <Select
+                          options={[
+                            { label: '文本检查项 (text)', value: 'text' },
+                            { label: '工作流变更 (workflow)', value: 'workflow' },
+                          ]}
+                        />
+                      </Form.Item>
+                    </Col>
+                    <Col span={9}>
+                      <Form.Item {...restField} name={[name, 'content']} style={{ marginBottom: 0 }}>
+                        <Input placeholder="说明或变更摘要（可选）" />
+                      </Form.Item>
+                    </Col>
+                    <Col span={2}>
+                      <Button type="text" danger icon={<DeleteOutlined />} onClick={() => remove(name)} />
+                    </Col>
+                  </Row>
+                ))}
+                <Button
+                  type="dashed"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={() => add({ name: '', type: 'text', content: '' })}
+                >
+                  添加发布阶段
+                </Button>
+              </div>
+            )}
+          </Form.List>
         </Form>
       </Modal>
 
@@ -741,8 +957,76 @@ export const ReleasePlanPage: React.FC = () => {
               </Descriptions.Item>
               <Descriptions.Item label="责任人">{planDetail?.manager || activePlan.manager || '-'}</Descriptions.Item>
               <Descriptions.Item label="发布窗口">{planDetail?.release_time || activePlan.release_time || '-'}</Descriptions.Item>
+              <Descriptions.Item label="定时执行">
+                {(() => {
+                  const currentPlan = planDetail || activePlan;
+                  const schedTs = Number(currentPlan?.schedule_execute_time || 0);
+                  const isPlanning = String(currentPlan?.status || 'planning') === 'planning';
+                  return (
+                    <Space orientation="horizontal" size={8} wrap>
+                      {schedTs > 0 ? (
+                        <Tag icon={<ClockCircleOutlined />} color="processing">
+                          {dayjs(schedTs * 1000).format('YYYY-MM-DD HH:mm:ss')}
+                        </Tag>
+                      ) : (
+                        <Text type="secondary">未设置</Text>
+                      )}
+                      {isPlanning && (
+                        <>
+                          <Button
+                            size="small"
+                            type="link"
+                            style={{ padding: 0 }}
+                            icon={<ClockCircleOutlined />}
+                            onClick={() => {
+                              setScheduleDateTime(schedTs > 0 ? dayjs(schedTs * 1000) : dayjs().add(1, 'hour'));
+                              setScheduleModalOpen(true);
+                            }}
+                          >
+                            {schedTs > 0 ? '修改定时' : '设置定时执行'}
+                          </Button>
+                          {schedTs > 0 && (
+                            <Popconfirm
+                              title="确定取消定时执行设置？"
+                              onConfirm={() => void handleSaveScheduleExecute(0)}
+                              okText="确认取消"
+                              cancelText="保留"
+                            >
+                              <Button size="small" type="link" danger style={{ padding: 0 }} loading={savingSchedule}>
+                                取消定时
+                              </Button>
+                            </Popconfirm>
+                          )}
+                        </>
+                      )}
+                    </Space>
+                  );
+                })()}
+              </Descriptions.Item>
               <Descriptions.Item label="说明备注">{planDetail?.description || activePlan.description || '无详细说明'}</Descriptions.Item>
             </Descriptions>
+
+            {collabGroups.length > 0 && (
+              <Alert
+                type="info"
+                showIcon
+                icon={<TeamOutlined />}
+                style={{ marginBottom: 16 }}
+                title="当前实时协同编辑成员"
+                description={
+                  <Space size={6} wrap>
+                    {collabGroups.flatMap((g, gi) =>
+                      (g.editors || []).map((ed, ei) => (
+                        <Tag key={`${gi}-${ei}`} color="blue">
+                          {ed.user_name || ed.account || '协作者'}
+                          {g.section_name ? ` · ${g.section_name}` : ''}
+                        </Tag>
+                      ))
+                    )}
+                  </Space>
+                }
+              />
+            )}
 
             {/* R4-A2: 审批门禁（wait_for_approval 或包含审批节点时渲染） */}
             {(planDetail?.status === 'wait_for_approval' ||
@@ -1029,6 +1313,39 @@ export const ReleasePlanPage: React.FC = () => {
             </Form.Item>
           </Form>
         </Spin>
+      </Modal>
+
+      {/* Schedule Execute Time Modal */}
+      <Modal
+        title="设置发布计划定时执行时间"
+        open={scheduleModalOpen}
+        onOk={() => {
+          if (!scheduleDateTime) {
+            feedback.message.warning('请选择定时执行时间');
+            return;
+          }
+          void handleSaveScheduleExecute(scheduleDateTime.unix());
+        }}
+        onCancel={() => setScheduleModalOpen(false)}
+        confirmLoading={savingSchedule}
+        okText="保存定时"
+        cancelText="取消"
+        destroyOnHidden
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingTop: 8 }}>
+          <Alert
+            type="info"
+            showIcon
+            title="仅规划中 (planning) 状态的发布计划支持设置或修改定时执行时间，到达设定时间后系统将自动触发执行。"
+          />
+          <DatePicker
+            showTime
+            style={{ width: '100%' }}
+            value={scheduleDateTime}
+            onChange={(val) => setScheduleDateTime(val)}
+            placeholder="请选择发布计划预约执行日期与时间"
+          />
+        </div>
       </Modal>
     </div>
   );

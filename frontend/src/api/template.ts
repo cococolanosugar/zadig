@@ -174,10 +174,26 @@ export const templateApi = {
   },
 
   /**
+   * 从代码库预加载 K8s YAML 模板文件
+   * POST /api/aslan/template/yaml/preload/:codehostId
+   */
+  async preloadYamlTemplate(codehostId: string | number, payload: any): Promise<any> {
+    return http.post(`/api/aslan/template/yaml/preload/${codehostId}`, payload);
+  },
+
+  /**
+   * 从代码库导入并同步 K8s YAML 模板
+   * POST /api/aslan/template/yaml/load/:codehostId
+   */
+  async loadYamlTemplate(codehostId: string | number, payload: any, params?: any): Promise<any> {
+    return http.post(`/api/aslan/template/yaml/load/${codehostId}`, payload, { params });
+  },
+
+  /**
    * K8s YAML 模板变量合法性校验
    * POST /api/aslan/template/yaml/validateVariable
    */
-  async validateYamlVariable(payload: { variable_yaml: string }): Promise<{ message?: string }> {
+  async validateYamlVariable(payload: { variable_yaml: string; content?: string }): Promise<{ message?: string }> {
     return http.post('/api/aslan/template/yaml/validateVariable', payload);
   },
 
@@ -384,7 +400,7 @@ export const templateCrudApi = {
     return Array.isArray(res) ? res : [];
   },
 
-  // ---------- R9 任务五: 发布计划模板详情与删除（router.go: releasePlan 组） ----------
+  // ---------- R9 任务五: 发布计划模板详情、新建、更新与删除（router.go: releasePlan 组） ----------
   async getReleasePlanTemplateDetail(id: string): Promise<{
     id?: string;
     template_name?: string;
@@ -392,10 +408,29 @@ export const templateCrudApi = {
     create_time?: number;
     updated_by?: string;
     update_time?: number;
-    jobs?: any[];
-    approval?: any;
+    jobs?: Array<{ id?: string; name: string; type: string; manager?: string; spec?: Record<string, unknown> }>;
+    approval?: Record<string, unknown>;
   }> {
     return http.get(`/api/aslan/template/release_plan/${encodeURIComponent(id)}`, { skipErrorHandler: true });
+  },
+
+  async createReleasePlanTemplate(payload: {
+    template_name: string;
+    jobs: Array<{ id?: string; name: string; type: string; manager?: string; spec?: Record<string, unknown> }>;
+    approval?: Record<string, unknown>;
+  }): Promise<unknown> {
+    return http.post('/api/aslan/template/release_plan', payload, { skipErrorHandler: true });
+  },
+
+  async updateReleasePlanTemplate(
+    id: string,
+    payload: {
+      template_name: string;
+      jobs: Array<{ id?: string; name: string; type: string; manager?: string; spec?: Record<string, unknown> }>;
+      approval?: Record<string, unknown>;
+    }
+  ): Promise<unknown> {
+    return http.put(`/api/aslan/template/release_plan/${encodeURIComponent(id)}`, payload, { skipErrorHandler: true });
   },
 
   async deleteReleasePlanTemplate(id: string): Promise<unknown> {

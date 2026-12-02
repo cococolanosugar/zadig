@@ -11,12 +11,15 @@ import {
   Space,
   Typography,
   Divider,
+  Descriptions,
+  Tag,
 } from 'antd';
 import {
   ScheduleOutlined,
   DatabaseOutlined,
   CloudServerOutlined,
   BuildOutlined,
+  CloudOutlined,
 } from '@ant-design/icons';
 import {
   settingsApi,
@@ -27,7 +30,7 @@ import { ClusterStrategyDrawer } from './ClusterStrategyDrawer';
 import { ClusterCacheModal } from './ClusterCacheModal';
 import { ClusterShareStorageModal } from './ClusterShareStorageModal';
 
-const { Text } = Typography;
+const { Text, Paragraph } = Typography;
 
 export interface ClusterAdvancedConfigDrawerProps {
   open: boolean;
@@ -55,6 +58,9 @@ export const ClusterAdvancedConfigDrawer: React.FC<ClusterAdvancedConfigDrawerPr
   const [cacheOpen, setCacheOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
 
+  // AWS IRSA 状态
+  const [irsaInfo, setIrsaInfo] = useState<{ enable?: boolean; role_arn?: string; service_account?: string; namespace?: string } | null>(null);
+
   const storageType = Form.useWatch('storage_type', dindForm);
 
   useEffect(() => {
@@ -69,6 +75,11 @@ export const ClusterAdvancedConfigDrawer: React.FC<ClusterAdvancedConfigDrawerPr
       storage_size_in_gib: cfg?.storage?.storage_size_in_gib || 20,
       storage_driver: cfg?.storage_driver || 'overlay2',
     });
+
+    settingsApi
+      .getClusterIRSA(cluster.id)
+      .then((res) => setIrsaInfo(res))
+      .catch(() => setIrsaInfo(null));
   }, [open, cluster, dindForm]);
 
   useEffect(() => {
@@ -275,6 +286,45 @@ export const ClusterAdvancedConfigDrawer: React.FC<ClusterAdvancedConfigDrawerPr
                     保存 DinD 配置
                   </Button>
                 </Form>
+              ),
+            },
+            {
+              key: 'irsa',
+              label: (
+                <Space>
+                  <CloudOutlined />
+                  <Text strong>AWS IRSA 角色接入 (IAM Roles for Service Accounts)</Text>
+                  {irsaInfo?.enable ? (
+                    <Tag color="success">已启用</Tag>
+                  ) : (
+                    <Tag color="default">未启用</Tag>
+                  )}
+                </Space>
+              ),
+              children: (
+                <div style={{ padding: '8px 0' }}>
+                  <Paragraph type="secondary" style={{ fontSize: 13, marginBottom: 16 }}>
+                    开启 IRSA 后，执行在该集群上的构建与部署流水线可直接借用 AWS IAM 角色与 S3、ECR 等云资源交互，无需硬编码 AccessKey。
+                  </Paragraph>
+                  <Descriptions column={1} bordered size="small">
+                    <Descriptions.Item label="IRSA 接入状态">
+                      {irsaInfo?.enable ? (
+                        <Tag color="success">已启用</Tag>
+                      ) : (
+                        <Tag color="default">未配置 / 未启用</Tag>
+                      )}
+                    </Descriptions.Item>
+                    <Descriptions.Item label="Role ARN">
+                      <Text copyable={!!irsaInfo?.role_arn}>{irsaInfo?.role_arn || '暂无配置'}</Text>
+                    </Descriptions.Item>
+                    <Descriptions.Item label="Service Account">
+                      <Text code>{irsaInfo?.service_account || 'zadig-sa'}</Text>
+                    </Descriptions.Item>
+                    <Descriptions.Item label="Namespace">
+                      <Text code>{irsaInfo?.namespace || 'zadig'}</Text>
+                    </Descriptions.Item>
+                  </Descriptions>
+                </div>
               ),
             },
           ]}

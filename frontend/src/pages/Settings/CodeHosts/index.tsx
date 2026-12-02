@@ -34,6 +34,10 @@ import {
   type CodeHostItem,
   type CodeHostType,
 } from '../../../api/settings';
+import projectApi from '../../../api/project';
+import { authApi } from '../../../api/auth';
+import { generateAesKey, rsaEncrypt } from '../../../utils/crypto';
+import { useParams } from 'react-router-dom';
 
 const { Text, Paragraph } = Typography;
 
@@ -116,13 +120,20 @@ function buildPayload(
   }
 }
 
-export const CodeHostsPage: React.FC = () => {
+export interface CodeHostsPageProps {
+  projectName?: string;
+}
+
+export const CodeHostsPage: React.FC<CodeHostsPageProps> = ({ projectName: projectNameProp }) => {
   const { message, modal } = App.useApp();
+  const { projectName: routeProjectName } = useParams<{ projectName?: string }>();
+  const scopedProjectName = projectNameProp || routeProjectName || '';
   const actionRef = useRef<ActionType>(null);
   const [form] = Form.useForm();
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<CodeHostItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [validating, setValidating] = useState(false);
   const selectedType = (Form.useWatch('type', form) || 'gitlab') as CodeHostType;
   const otherAuthType = Form.useWatch('auth_type', form) || 'SSH';
 
@@ -185,7 +196,11 @@ export const CodeHostsPage: React.FC = () => {
       const payload = buildPayload(type, values);
       setSubmitting(true);
       if (editing) {
-        await settingsApi.updateCodeHost(editing.id, { ...editing, ...payload });
+        if (scopedProjectName) {
+          await projectApi.updateProjectCodeProvider(scopedProjectName, editing.id, { ...editing, ...payload });
+        } else {
+          await settingsApi.updateCodeHost(editing.id, { ...editing, ...payload });
+        }
         message.success('代码源配置已更新');
         setModalOpen(false);
         actionRef.current?.reload();
@@ -193,7 +208,9 @@ export const CodeHostsPage: React.FC = () => {
           promptOAuth(editing.id, type);
         }
       } else {
-        const res = await settingsApi.createCodeHost(payload);
+        const res = scopedProjectName
+          ? await projectApi.createProjectCodeProvider(scopedProjectName, payload)
+          : await settingsApi.createCodeHost(payload);
         message.success('代码源集成成功');
         setModalOpen(false);
         actionRef.current?.reload();
@@ -213,9 +230,37 @@ export const CodeHostsPage: React.FC = () => {
     }
   };
 
+  const handleValidate = async () => {
+    try {
+      const values = await form.validateFields();
+      const type = values.type as CodeHostType;
+      const payload = buildPayload(type, values);
+      setValidating(true);
+      await settingsApi.validateCodeHost({
+        ...(editing || {}),
+        ...payload,
+      });
+      message.success('代码源凭据与连通性校验通过！');
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'errorFields' in err) return;
+      const msg =
+        (err as { response?: { data?: { message?: string; description?: string } } })?.response?.data?.description ||
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        (err instanceof Error ? err.message : '') ||
+        '代码源连通性校验失败，请检查地址与认证信息';
+      message.error(msg);
+    } finally {
+      setValidating(false);
+    }
+  };
+
   const handleDelete = async (id: number) => {
     try {
-      await settingsApi.deleteCodeHost(id);
+      if (scopedProjectName) {
+        await projectApi.deleteProjectCodeProvider(scopedProjectName, id);
+      } else {
+        await settingsApi.deleteCodeHost(id);
+      }
       message.success('代码源配置已删除');
       actionRef.current?.reload();
     } catch (err: unknown) {
@@ -229,7 +274,11 @@ export const CodeHostsPage: React.FC = () => {
 
   const handleToggleProxy = async (record: CodeHostItem, val: boolean) => {
     try {
-      await settingsApi.updateCodeHost(record.id, { ...record, enable_proxy: val });
+      if (scopedProjectName) {
+        await projectApi.updateProjectCodeProvider(scopedProjectName, record.id, { ...record, enable_proxy: val });
+      } else {
+        await settingsApi.updateCodeHost(record.id, { ...record, enable_proxy: val });
+      }
       message.success(val ? '已开启代理' : '已关闭代理');
       actionRef.current?.reload();
     } catch (err: unknown) {
@@ -358,14 +407,21 @@ export const CodeHostsPage: React.FC = () => {
   return (
     <div>
       <ProTable<CodeHostItem>
-        headerTitle="代码源托管集成 (Code Hosts)"
+        headerTitle={scopedProjectName ? `项目专属代码源 (${scopedProjectName})` : '代码源托管集成 (Code Hosts)'}
         actionRef={actionRef}
         rowKey="id"
         search={false}
         cardBordered={false}
         options={{ density: false, fullScreen: true, reload: true, setting: false }}
         request={async () => {
-          const list = await settingsApi.getCodeHosts();
+          let list: CodeHostItem[] = [];
+          if (scopedProjectName) {
+            const publicKey = await authApi.getRSAPublicKey().catch(() => '');
+            const encryptedKey = publicKey ? rsaEncrypt(generateAesKey(32), publicKey) : undefined;
+            list = await projectApi.getProjectCodeProviders(scopedProjectName, encryptedKey);
+          } else {
+            list = await settingsApi.getCodeHosts();
+          }
           return {
             data: list,
             success: true,
@@ -388,7 +444,17 @@ export const CodeHostsPage: React.FC = () => {
         confirmLoading={submitting}
         destroyOnHidden
         width={640}
-        okText="保存"
+        footer={[
+          <Button key="validate" loading={validating} onClick={() => void handleValidate()}>
+            测试连接
+          </Button>,
+          <Button key="cancel" onClick={() => setModalOpen(false)}>
+            取消
+          </Button>,
+          <Button key="submit" type="primary" loading={submitting} onClick={() => void handleSubmit()}>
+            保存
+          </Button>,
+        ]}
       >
         <Alert
           type="info"

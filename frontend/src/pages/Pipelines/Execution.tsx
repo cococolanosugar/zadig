@@ -21,6 +21,8 @@ import {
   Popover,
   Checkbox,
   Tooltip,
+  Tabs,
+  Table,
 } from 'antd';
 import {
   ArrowLeftOutlined,
@@ -40,8 +42,10 @@ import {
   FolderOpenOutlined,
   FileOutlined,
   DownloadOutlined,
+  RobotOutlined,
 } from '@ant-design/icons';
 import { workflowApi, type WorkflowTaskExecution, type TaskJobApproverItem } from '../../api/workflow';
+import { logApi } from '../../api/log';
 import { useProjectStore } from '../../stores/project';
 import { useAuthStore } from '../../stores/auth';
 import { feedback } from '../../utils/feedback';
@@ -243,11 +247,6 @@ export const PipelineExecutionPage: React.FC = () => {
     return () => clearInterval(timer);
   }, [task, loadTask]);
 
-  const sseStreamUrl = useMemo(() => {
-    if (!effWorkflowName || !effTaskId || !selectedJob) return undefined;
-    return `/api/logs/sse/v4/workflow/${encodeURIComponent(effWorkflowName)}/${effTaskId}/${encodeURIComponent(selectedJob)}/1000`;
-  }, [effWorkflowName, effTaskId, selectedJob]);
-
   // LOOP4-B2: 全量归档日志下载（非 tails 窗口）
   const handleDownloadArchiveLogs = useCallback(async () => {
     if (!effWorkflowName || !effTaskId || !selectedJob) {
@@ -317,6 +316,24 @@ export const PipelineExecutionPage: React.FC = () => {
     }
     return null;
   }, [task, selectedJob]);
+
+  const sseStreamUrl = useMemo(() => {
+    if (!effWorkflowName || !effTaskId || !selectedJob) return undefined;
+    if (selectedJobInfo?.type === 'jenkins') {
+      const spec = selectedJobInfo.spec as {
+        id?: string;
+        jenkins_id?: string;
+        job?: { job_name?: string; job_id?: number | string };
+      } | undefined;
+      const jenkinsId = spec?.id || spec?.jenkins_id;
+      const jenkinsJobName = spec?.job?.job_name;
+      const jenkinsJobId = spec?.job?.job_id;
+      if (jenkinsId && jenkinsJobName && jenkinsJobId !== undefined && jenkinsJobId !== '') {
+        return logApi.getJenkinsSseLogUrl(String(jenkinsId), String(jenkinsJobName), jenkinsJobId, activeProject);
+      }
+    }
+    return `/api/logs/sse/v4/workflow/${encodeURIComponent(effWorkflowName)}/${effTaskId}/${encodeURIComponent(selectedJob)}/1000`;
+  }, [effWorkflowName, effTaskId, selectedJob, selectedJobInfo, activeProject]);
 
   // 当前选中构建 Job 的制品与代码简报
   const selectedBuildArtifacts = useMemo(() => {
@@ -1044,12 +1061,151 @@ export const PipelineExecutionPage: React.FC = () => {
         </Card>
       )}
 
+      {/* AI 任务 Prompt / 结果展示 (对齐 official chunk 82 aiTaskPrompt / aiTaskResult) */}
+      {selectedJobInfo && selectedJobInfo.type === 'ai-task' && (
+        <Card
+          variant="borderless"
+          title={
+            <Space>
+              <RobotOutlined style={{ color: '#722ed1' }} />
+              <span>AI 任务执行洞察: {selectedJobInfo.name}</span>
+              {renderStatusTag(selectedJobInfo.status)}
+            </Space>
+          }
+          style={{ borderRadius: 8 }}
+        >
+          <Tabs
+            defaultActiveKey={
+              ['passed', 'success', 'wait_for_approval'].includes(selectedJobInfo.status)
+                ? 'result'
+                : 'prompt'
+            }
+            items={[
+              {
+                key: 'prompt',
+                label: '提示词 (Prompt)',
+                children: selectedJobInfo.spec?.prompt ? (
+                  <pre
+                    style={{
+                      background: '#f8fafc',
+                      padding: 16,
+                      borderRadius: 6,
+                      fontSize: 13,
+                      lineHeight: 1.7,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: 420,
+                      overflow: 'auto',
+                      margin: 0,
+                    }}
+                  >
+                    {typeof selectedJobInfo.spec.prompt === 'string'
+                      ? selectedJobInfo.spec.prompt
+                      : JSON.stringify(selectedJobInfo.spec.prompt, null, 2)}
+                  </pre>
+                ) : (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 AI 提示词内容" />
+                ),
+              },
+              {
+                key: 'result',
+                label: 'AI 分析结果 (Result)',
+                children: selectedJobInfo.spec?.result ? (
+                  <pre
+                    style={{
+                      background: '#0f172a',
+                      color: '#e2e8f0',
+                      padding: 16,
+                      borderRadius: 6,
+                      fontSize: 13,
+                      lineHeight: 1.7,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: 420,
+                      overflow: 'auto',
+                      margin: 0,
+                    }}
+                  >
+                    {typeof selectedJobInfo.spec.result === 'string'
+                      ? selectedJobInfo.spec.result
+                      : JSON.stringify(selectedJobInfo.spec.result, null, 2)}
+                  </pre>
+                ) : (
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 AI 输出结果" />
+                ),
+              },
+            ]}
+          />
+        </Card>
+      )}
+
+      {/* 发布智能体检查报告 (ai-release-specialist) */}
+      {selectedJobInfo && selectedJobInfo.type === 'ai-release-specialist' && (
+        <Card
+          variant="borderless"
+          title={
+            <Space>
+              <RobotOutlined style={{ color: '#0066ff' }} />
+              <span>发布智能体评估: {selectedJobInfo.name}</span>
+              {renderStatusTag(selectedJobInfo.status)}
+            </Space>
+          }
+          style={{ borderRadius: 8 }}
+        >
+          {Array.isArray((selectedJobInfo.spec?.result as { checks?: unknown[] })?.checks) &&
+          ((selectedJobInfo.spec?.result as { checks: unknown[] }).checks.length > 0) ? (
+            <Table
+              rowKey={(_, idx) => String(idx)}
+              size="small"
+              pagination={false}
+              dataSource={(selectedJobInfo.spec?.result as { checks: Array<Record<string, unknown>> }).checks}
+              columns={[
+                { title: '维度', dataIndex: 'dimension', key: 'dimension', width: 140 },
+                { title: '指标', dataIndex: 'metric', key: 'metric', width: 160 },
+                { title: '目标值', dataIndex: 'value', key: 'value', width: 140 },
+                { title: '实际值', dataIndex: 'actual_value', key: 'actual_value', width: 140 },
+                {
+                  title: '结论',
+                  dataIndex: 'status',
+                  key: 'status',
+                  width: 100,
+                  render: (s) => (
+                    <Tag color={s === 'passed' || s === 'pass' ? 'success' : s === 'failed' ? 'error' : 'default'}>
+                      {String(s || '-')}
+                    </Tag>
+                  ),
+                },
+                { title: '说明', dataIndex: 'reason', key: 'reason', render: (v) => String(v || '-') },
+              ]}
+            />
+          ) : (
+            <pre
+              style={{
+                background: '#f8fafc',
+                padding: 14,
+                borderRadius: 6,
+                fontSize: 12,
+                whiteSpace: 'pre-wrap',
+                margin: 0,
+              }}
+            >
+              {selectedJobInfo.spec?.result
+                ? JSON.stringify(selectedJobInfo.spec.result, null, 2)
+                : selectedJobInfo.spec?.prompt_template
+                ? String(selectedJobInfo.spec.prompt_template)
+                : '发布智能体尚未生成检查结果'}
+            </pre>
+          )}
+        </Card>
+      )}
+
       {/* Step Console Logs Terminal */}
       <Card
         variant="borderless"
         title={
           <Space orientation="horizontal" wrap>
             <Text strong>执行控制台日志 (Job: {selectedJob || '默认'})</Text>
+            {selectedJobInfo?.type === 'jenkins' && <Tag color="cyan">Jenkins SSE 日志流</Tag>}
             {task?.status === 'running' ? (
               <Badge status="processing" text="SSE 实时日志流传输中" />
             ) : task?.status === 'passed' ? (

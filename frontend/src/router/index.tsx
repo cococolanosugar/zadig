@@ -67,9 +67,12 @@ const MobileTestDetailRedirect: React.FC = () => {
   return <Navigate to={`/v1/projects/detail/${projectName || ''}/test`} replace />;
 };
 
-// P1-R1：移动端环境深链 — 携带 envName 时进入对应环境（envs/:envName 直接绑定路由参数），否则回落环境列表
+// P1-R1：移动端环境深链 — 携带 serviceName 时深入服务详情，携带 envName 时进入对应环境，否则回落环境列表
 const MobileEnvDetailRedirect: React.FC = () => {
-  const { projectName, envName } = useParams<{ projectName?: string; envName?: string }>();
+  const { projectName, envName, serviceName } = useParams<{ projectName?: string; envName?: string; serviceName?: string }>();
+  if (envName && serviceName) {
+    return <Navigate to={`/v1/projects/detail/${projectName || ''}/envs/detail/${serviceName}?envName=${envName}`} replace />;
+  }
   if (envName) {
     return <Navigate to={`/v1/projects/detail/${projectName || ''}/envs/${envName}`} replace />;
   }
@@ -115,6 +118,11 @@ export const AppRouter: React.FC = () => {
         <Route path="/signin" element={<LoginPage />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/login/password" element={<LoginPage />} />
+        {/* 找回密码 / 重置密码深链兼容路由 */}
+        <Route path="/v1/reset" element={<LoginPage />} />
+        <Route path="/reset" element={<LoginPage />} />
+        <Route path="/v1/retrieve" element={<LoginPage />} />
+        <Route path="/retrieve" element={<LoginPage />} />
         {/* MFA 挑战入口：带 mfa_challenge_token 参数时 LoginPage 进入验证/绑定流程 */}
         <Route path="/mfa-enroll" element={<LoginPage />} />
 
@@ -170,6 +178,7 @@ export const AppRouter: React.FC = () => {
             <Route path="envs" element={<EnvironmentsPage />} />
             <Route path="envs/create" element={<EnvironmentWizardPage />} />
             <Route path="envs/detail" element={<EnvironmentsPage />} />
+            <Route path="envs/externalConfig" element={<EnvironmentsPage />} />
             <Route path="envs/detail/:serviceName" element={<ServiceDetailPage />} />
             <Route path="envs/detail/:serviceName/*" element={<ServiceDetailPage />} />
             <Route path="envs/production/create" element={<EnvironmentWizardPage />} />
@@ -348,7 +357,9 @@ export const AppRouter: React.FC = () => {
         <Route path="/mobile/projects/detail/:projectName/tests" element={<MobileTestDetailRedirect />} />
         <Route path="/mobile/projects/detail/:projectName/tests/:testName" element={<MobileTestDetailRedirect />} />
         <Route path="/mobile/projects/detail/:projectName/envs" element={<MobileEnvDetailRedirect />} />
+        <Route path="/mobile/projects/detail/:projectName/envs/:envName" element={<MobileEnvDetailRedirect />} />
         <Route path="/mobile/projects/detail/:projectName/envs/detail/:envName" element={<MobileEnvDetailRedirect />} />
+        <Route path="/mobile/projects/detail/:projectName/envs/:envName/:deployType/:serviceName" element={<MobileEnvDetailRedirect />} />
         <Route path="/mobile/*" element={<Navigate to="/v1/dashboard" replace />} />
 
         <Route path="/404" element={<NotFoundPage />} />

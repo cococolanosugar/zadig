@@ -74,6 +74,7 @@ import SAEChangeOrderDrawer from './SAEChangeOrderDrawer';
 import LogViewer from '../../components/Terminal/LogViewer';
 import http from '../../api/client';
 import environmentApi from '../../api/environment';
+import settingsApi from '../../api/settings';
 import { feedback } from '../../utils/feedback';
 
 const { Title, Text } = Typography;
@@ -292,11 +293,22 @@ export const EnvironmentsPage: React.FC = () => {
   const [debugPodRecord, setDebugPodRecord] = useState<PodItem | null>(null);
   const [debugImage, setDebugImage] = useState<string>('busybox:latest');
   const [debugContainerLoading, setDebugContainerLoading] = useState(false);
+  const [ephemeralSupported, setEphemeralSupported] = useState<boolean | null>(null);
 
   const openDebugModal = (pod: PodItem) => {
     setDebugPodRecord(pod);
     setDebugImage('busybox:latest');
+    setEphemeralSupported(null);
     setDebugModalOpen(true);
+    const clusterId = currentEnvObj?.cluster_id;
+    if (clusterId) {
+      settingsApi
+        .checkEphemeralContainers(clusterId)
+        .then((res) => {
+          setEphemeralSupported(Boolean(res?.enabled));
+        })
+        .catch(() => setEphemeralSupported(null));
+    }
   };
 
   const handleInjectDebugContainer = async () => {
@@ -1970,6 +1982,14 @@ export const EnvironmentsPage: React.FC = () => {
             type="info"
             showIcon
           />
+          {ephemeralSupported === false && (
+            <Alert
+              title="集群 Ephemeral Containers 特性预检未通过"
+              description="当前集群 Kubernetes 版本可能不支持或未启用 Ephemeral Containers，临时调试容器注入可能会失败。"
+              type="warning"
+              showIcon
+            />
+          )}
           <div>
             <Text strong>目标 Pod 名称: </Text>
             <Text code>{debugPodRecord?.name}</Text>

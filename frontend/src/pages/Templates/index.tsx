@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Tabs, Table, Tag, Typography, Button, Space, Input, Row, Col, Spin, Empty, Badge, Drawer, Tooltip, Modal, Form, Popconfirm, Alert, Select, InputNumber, Switch, Descriptions } from 'antd';
+import { Card, Tabs, Table, Tag, Typography, Button, Space, Input, Row, Col, Spin, Empty, Badge, Drawer, Tooltip, Modal, Form, Popconfirm, Alert, Select, InputNumber, Switch, Descriptions, Divider } from 'antd';
 import {
   AppstoreOutlined,
   BranchesOutlined,
@@ -15,6 +15,8 @@ import {
   CheckCircleOutlined,
   SyncOutlined,
   ApartmentOutlined,
+  CloudDownloadOutlined,
+  DeleteOutlined,
 } from '@ant-design/icons';
 import { useParams, useSearchParams, useNavigate, useLocation } from 'react-router-dom';
 import templateApi, {
@@ -29,6 +31,7 @@ import templateApi, {
 } from '../../api/template';
 import { workflowApi } from '../../api/workflow';
 import { settingsApi } from '../../api/settings';
+import { STANDARD_RELEASE_PLAN_PRESET_JOBS } from '../../api/releasePlan';
 import { feedback } from '../../utils/feedback';
 
 const { Title, Text, Paragraph } = Typography;
@@ -152,9 +155,12 @@ export const TemplateCenterPage: React.FC = () => {
   >(null);
   const [editingForm] = Form.useForm();
   const [editingSaving, setEditingSaving] = useState(false);
-  // Chart 模板编辑需代码源下拉（settingsApi.getCodeHosts）
+  // Chart 模板编辑与 YAML 导入需代码源下拉（settingsApi.getCodeHosts）
   const [codehostOptions, setCodehostOptions] = useState<Array<{ label: string; value: number }>>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [yamlImportModalVisible, setYamlImportModalVisible] = useState(false);
+  const [yamlImportForm] = Form.useForm();
+  const [yamlImportLoading, setYamlImportLoading] = useState(false);
 
   // ---------- R9 任务二: 模板引用（Reference）抽屉与一键同步 ----------
   type ReferenceTarget = { kind: 'yaml' | 'dockerfile' | 'chart' | 'build' | 'scanning'; id?: string; name: string };
@@ -211,6 +217,7 @@ export const TemplateCenterPage: React.FC = () => {
 
   // ---------- R9 任务三: YAML 变量提取与 Dockerfile 语法校验 ----------
   const [extractingVars, setExtractingVars] = useState(false);
+  const [validatingYamlVars, setValidatingYamlVars] = useState(false);
   const [extractedVars, setExtractedVars] = useState<Array<{ key: string; value?: string }>>([]);
 
   const handleExtractVars = async () => {
@@ -228,6 +235,84 @@ export const TemplateCenterPage: React.FC = () => {
       feedback.message.error(err instanceof Error ? err.message : '模板变量提取失败');
     } finally {
       setExtractingVars(false);
+    }
+  };
+
+  const handleValidateYamlVars = async () => {
+    const content = editingForm.getFieldValue('content');
+    if (!content) {
+      feedback.message.warning('请先填写模板内容后再校验变量');
+      return;
+    }
+    const variableYaml = extractedVars
+      .map((v) => `${v.key}: ${JSON.stringify(v.value ?? '')}`)
+      .join('\n');
+    setValidatingYamlVars(true);
+    try {
+      await templateApi.validateYamlVariable({
+        content,
+        variable_yaml: variableYaml,
+      });
+      feedback.message.success('YAML 模板变量语法校验通过');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        || (err instanceof Error ? err.message : '');
+      feedback.message.error(msg ? `变量校验未通过: ${msg}` : '变量校验未通过');
+    } finally {
+      setValidatingYamlVars(false);
+    }
+  };
+
+  // ---------- Helm Chart 模板文件浏览器 (GET /api/aslan/template/charts/:name & /files) ----------
+  type ChartTemplateFileNode = { name?: string; path: string; is_dir?: boolean };
+  const [chartFilesDrawerOpen, setChartFilesDrawerOpen] = useState(false);
+  const [chartFilesChartName, setChartFilesChartName] = useState('');
+  const [chartFilesList, setChartFilesList] = useState<ChartTemplateFileNode[]>([]);
+  const [chartFilesLoading, setChartFilesLoading] = useState(false);
+  const [selectedChartFilePath, setSelectedChartFilePath] = useState('');
+  const [selectedChartFileContent, setSelectedChartFileContent] = useState('');
+  const [loadingChartFileContent, setLoadingChartFileContent] = useState(false);
+
+  const openChartFilesDrawer = async (chartName: string) => {
+    setChartFilesChartName(chartName);
+    setChartFilesDrawerOpen(true);
+    setChartFilesLoading(true);
+    setChartFilesList([]);
+    setSelectedChartFilePath('');
+    setSelectedChartFileContent('');
+    try {
+      const detail = await templateCrudApi.getChartTemplate(chartName);
+      const rawFiles = (detail as unknown as { files?: ChartTemplateFileNode[] })?.files;
+      const files = Array.isArray(rawFiles) ? rawFiles.filter((f) => !f.is_dir) : [];
+      setChartFilesList(files);
+      if (files.length > 0 && files[0]?.path) {
+        await handleSelectChartFile(chartName, files[0].path);
+      }
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        || (err instanceof Error ? err.message : '')
+        || '加载 Chart 模板文件列表失败';
+      feedback.message.error(msg);
+    } finally {
+      setChartFilesLoading(false);
+    }
+  };
+
+  const handleSelectChartFile = async (chartName: string, filePath: string) => {
+    setSelectedChartFilePath(filePath);
+    setLoadingChartFileContent(true);
+    setSelectedChartFileContent('');
+    try {
+      const res = await templateApi.getChartTemplateFiles(chartName, filePath, '');
+      const text = typeof res === 'string' ? res : (res as { content?: string })?.content ?? '';
+      setSelectedChartFileContent(text);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+        || (err instanceof Error ? err.message : '')
+        || '读取 Chart 文件内容失败';
+      feedback.message.error(msg);
+    } finally {
+      setLoadingChartFileContent(false);
     }
   };
 
@@ -309,10 +394,87 @@ export const TemplateCenterPage: React.FC = () => {
     }
   };
 
-  // ---------- R9 任务五: 发布计划模板详情抽屉与删除 ----------
+  // ---------- R9 任务五: 发布计划模板详情、新建、编辑与删除 ----------
   const [planTplDetailOpen, setPlanTplDetailOpen] = useState(false);
   const [planTplDetail, setPlanTplDetail] = useState<any>(null);
   const [planTplLoading, setPlanTplLoading] = useState(false);
+  const [planTplEditOpen, setPlanTplEditOpen] = useState(false);
+  const [editingPlanTplId, setEditingPlanTplId] = useState<string | null>(null);
+  const [planTplSaving, setPlanTplSaving] = useState(false);
+  const [planTplForm] = Form.useForm();
+
+  const openCreatePlanTemplate = () => {
+    setEditingPlanTplId(null);
+    planTplForm.resetFields();
+    planTplForm.setFieldsValue({
+      template_name: '',
+      jobs: STANDARD_RELEASE_PLAN_PRESET_JOBS.map((j) => ({
+        name: j.name,
+        type: j.type,
+        content: j.spec?.content || '',
+      })),
+    });
+    setPlanTplEditOpen(true);
+  };
+
+  const openEditPlanTemplate = async (id: string) => {
+    setEditingPlanTplId(id);
+    setPlanTplEditOpen(true);
+    setPlanTplLoading(true);
+    try {
+      const detail = await templateCrudApi.getReleasePlanTemplateDetail(id);
+      const jobs = Array.isArray(detail?.jobs) ? detail.jobs : [];
+      planTplForm.setFieldsValue({
+        template_name: detail?.template_name || '',
+        jobs: jobs.map((j) => ({
+          id: j.id,
+          name: j.name,
+          type: j.type || 'text',
+          content: String((j.spec as { content?: string })?.content || ''),
+        })),
+      });
+    } catch (err: unknown) {
+      feedback.message.error(err instanceof Error ? err.message : '加载发布计划模板详情失败');
+    } finally {
+      setPlanTplLoading(false);
+    }
+  };
+
+  const handleSavePlanTemplate = async () => {
+    try {
+      const vals = await planTplForm.validateFields();
+      setPlanTplSaving(true);
+      const rawJobs = Array.isArray(vals.jobs) ? vals.jobs : [];
+      const jobs = rawJobs
+        .filter((j: { name?: string }) => Boolean(j?.name?.trim()))
+        .map((j: { id?: string; name: string; type?: string; content?: string }, idx: number) => ({
+          id: j.id || `tpl-job-${Date.now()}-${idx}`,
+          name: j.name.trim(),
+          type: j.type || 'text',
+          spec: j.type === 'workflow' ? {} : { content: j.content || '', remark: '' },
+        }));
+
+      const payload = {
+        template_name: String(vals.template_name || '').trim(),
+        jobs,
+      };
+
+      if (editingPlanTplId) {
+        await templateCrudApi.updateReleasePlanTemplate(editingPlanTplId, payload);
+        feedback.message.success('发布计划模板已更新');
+      } else {
+        await templateCrudApi.createReleasePlanTemplate(payload);
+        feedback.message.success('发布计划模板创建成功');
+      }
+      setPlanTplEditOpen(false);
+      setReleasePlanTemplates(await templateApi.getReleasePlanTemplates());
+    } catch (err: unknown) {
+      if (err && typeof err === 'object' && 'errorFields' in err) return;
+      feedback.message.error(err instanceof Error ? err.message : '保存发布计划模板失败');
+    } finally {
+      setPlanTplSaving(false);
+    }
+  };
 
   const openPlanTplDetail = async (id: string) => {
     setPlanTplDetailOpen(true);
@@ -339,6 +501,10 @@ export const TemplateCenterPage: React.FC = () => {
   };
 
   const openCreateTemplate = () => {
+    if (activeTab === 'releasePlan') {
+      openCreatePlanTemplate();
+      return;
+    }
     const kindByTab: Record<string, 'yaml' | 'dockerfile' | 'chart' | 'build' | 'scanning'> = {
       'k8s-yamls': 'yaml',
       dockerfiles: 'dockerfile',
@@ -348,7 +514,7 @@ export const TemplateCenterPage: React.FC = () => {
     };
     const kind = kindByTab[activeTab];
     if (!kind) {
-      feedback.message.info('该类模板由对应功能模块内创建（工作流/发布计划配置保存后自动收录）');
+      feedback.message.info('工作流模板由工作流编辑保存后自动收录或同步');
       return;
     }
     if (kind === 'build') {
@@ -429,9 +595,9 @@ export const TemplateCenterPage: React.FC = () => {
     }
   };
 
-  // Chart 模板编辑需要代码源下拉：首次打开时懒加载（/api/v1/codehosts）
+  // Chart 模板编辑与 YAML 导入需要代码源下拉：首次打开时懒加载（/api/v1/codehosts）
   useEffect(() => {
-    if (editing?.kind !== 'chart' || codehostOptions.length > 0) return;
+    if ((editing?.kind !== 'chart' && editing?.kind !== 'yaml' && !yamlImportModalVisible) || codehostOptions.length > 0) return;
     settingsApi
       .getCodeHosts()
       .then((hosts) => {
@@ -442,7 +608,41 @@ export const TemplateCenterPage: React.FC = () => {
       .catch(() => {
         feedback.message.warning('代码源列表获取失败，请先在「系统集成 → 代码源」中确认配置');
       });
-  }, [editing?.kind, codehostOptions.length]);
+  }, [editing?.kind, yamlImportModalVisible, codehostOptions.length]);
+
+  const handleConfirmYamlImport = async () => {
+    try {
+      const vals = await yamlImportForm.validateFields();
+      setYamlImportLoading(true);
+      const res: any = await templateApi.preloadYamlTemplate(vals.codehost_id, {
+        repo_name: vals.repo_name,
+        branch: vals.branch || 'main',
+        file_path: vals.file_path,
+      });
+      const yamlContent = typeof res === 'string' ? res : res?.content || '';
+      if (!yamlContent) {
+        feedback.message.warning('未能从指定代码库路径解析到有效 YAML 内容');
+        return;
+      }
+      editingForm.setFieldsValue({
+        content: yamlContent,
+        name: editingForm.getFieldValue('name') || vals.file_path.split('/').pop()?.replace(/\.(ya?ml)$/, '') || '',
+      });
+      try {
+        const vars = await templateApi.extractYamlVariables({ content: yamlContent });
+        setExtractedVars(Array.isArray(vars) ? vars : []);
+      } catch {
+        // ignore
+      }
+      feedback.message.success('已成功从代码库载入 K8s YAML 模板内容');
+      setYamlImportModalVisible(false);
+      yamlImportForm.resetFields();
+    } catch (err: any) {
+      feedback.message.error(err?.message || '代码库导入失败，请检查参数与分支权限');
+    } finally {
+      setYamlImportLoading(false);
+    }
+  };
 
   // 刷新当前 tab 的模板列表（保存/删除后复用）
   const reloadActiveTabList = async () => {
@@ -1038,6 +1238,9 @@ export const TemplateCenterPage: React.FC = () => {
                   <Space size={0}>
                     {r.name && (
                       <>
+                        <Button type="link" onClick={() => openChartFilesDrawer(r.name as string)}>
+                          文件浏览
+                        </Button>
                         <Button type="link" onClick={() => openReferenceDrawer({ kind: 'chart', name: r.name as string })}>
                           引用
                         </Button>
@@ -1222,6 +1425,9 @@ export const TemplateCenterPage: React.FC = () => {
                     <Button type="link" size="small" onClick={() => openPlanTplDetail(r.id as string)}>
                       查看详情
                     </Button>
+                    <Button type="link" size="small" onClick={() => openEditPlanTemplate(r.id as string)}>
+                      编辑
+                    </Button>
                     <Popconfirm
                       title={`确定删除发布计划模板 [${r.name}]？`}
                       onConfirm={() => handleDeletePlanTemplate(r.id as string, r.name)}
@@ -1273,9 +1479,17 @@ export const TemplateCenterPage: React.FC = () => {
               >
                 <Space style={{ marginBottom: 8 }}>
                   {editing?.kind === 'yaml' && (
-                    <Button size="small" icon={<TagsOutlined />} loading={extractingVars} onClick={handleExtractVars}>
-                      提取变量
-                    </Button>
+                    <>
+                      <Button size="small" icon={<TagsOutlined />} loading={extractingVars} onClick={handleExtractVars}>
+                        提取变量
+                      </Button>
+                      <Button size="small" icon={<CheckCircleOutlined />} loading={validatingYamlVars} onClick={handleValidateYamlVars}>
+                        校验变量
+                      </Button>
+                      <Button size="small" icon={<CloudDownloadOutlined />} onClick={() => setYamlImportModalVisible(true)}>
+                        从代码库导入
+                      </Button>
+                    </>
                   )}
                   {editing?.kind === 'dockerfile' && (
                     <Button size="small" icon={<CheckCircleOutlined />} loading={validatingDockerfile} onClick={handleValidateDockerfile}>
@@ -1421,6 +1635,70 @@ export const TemplateCenterPage: React.FC = () => {
           ) : null}
         </Form>
       </Modal>
+
+      {/* Helm Chart 模板文件浏览器 Drawer */}
+      <Drawer
+        title={`Chart 模板文件: ${chartFilesChartName}`}
+        placement="right"
+        open={chartFilesDrawerOpen}
+        onClose={() => setChartFilesDrawerOpen(false)}
+        size="large"
+      >
+        <Spin spinning={chartFilesLoading}>
+          {chartFilesList.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无可浏览的 Chart 模板文件" />
+          ) : (
+            <Row gutter={16}>
+              <Col span={9}>
+                <div style={{ border: '1px solid #f0f0f0', borderRadius: 6, maxHeight: 540, overflowY: 'auto' }}>
+                  {chartFilesList.map((f) => {
+                    const active = selectedChartFilePath === f.path;
+                    return (
+                      <div
+                        key={f.path}
+                        onClick={() => handleSelectChartFile(chartFilesChartName, f.path)}
+                        style={{
+                          padding: '8px 12px',
+                          cursor: 'pointer',
+                          fontSize: 12,
+                          background: active ? '#e6f4ff' : 'transparent',
+                          color: active ? '#0958d9' : '#334155',
+                          borderBottom: '1px solid #f5f5f5',
+                          wordBreak: 'break-all',
+                        }}
+                      >
+                        <FileTextOutlined style={{ marginRight: 6 }} />
+                        {f.path}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Col>
+              <Col span={15}>
+                <Spin spinning={loadingChartFileContent}>
+                  <pre
+                    style={{
+                      background: '#0f172a',
+                      color: '#e2e8f0',
+                      padding: 14,
+                      borderRadius: 6,
+                      fontSize: 12,
+                      lineHeight: 1.6,
+                      maxHeight: 540,
+                      overflow: 'auto',
+                      margin: 0,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-all',
+                    }}
+                  >
+                    {selectedChartFileContent || '请选择左侧文件查看内容'}
+                  </pre>
+                </Spin>
+              </Col>
+            </Row>
+          )}
+        </Spin>
+      </Drawer>
 
       {/* Template Content View Drawer (k8s-yamls / dockerfiles / builds / scanners) */}
       <Drawer
@@ -1832,6 +2110,132 @@ export const TemplateCenterPage: React.FC = () => {
           )}
         </Spin>
       </Drawer>
+
+      {/* 从代码库载入 K8s YAML 模板 Modal */}
+      <Modal
+        title="从代码库载入 K8s YAML 模板"
+        open={yamlImportModalVisible}
+        onOk={handleConfirmYamlImport}
+        onCancel={() => setYamlImportModalVisible(false)}
+        confirmLoading={yamlImportLoading}
+        okText="确定载入"
+        cancelText="取消"
+      >
+        <Form form={yamlImportForm} layout="vertical" style={{ marginTop: 16 }}>
+          <Form.Item name="codehost_id" label="代码源" rules={[{ required: true, message: '请选择代码源' }]}>
+            <Select placeholder="选择代码源" options={codehostOptions} />
+          </Form.Item>
+          <Form.Item name="repo_name" label="代码仓库" rules={[{ required: true, message: '请输入代码仓库名 (如 owner/repo)' }]}>
+            <Input placeholder="例如: koderover/zadig" />
+          </Form.Item>
+          <Form.Item name="branch" label="代码分支" initialValue="main">
+            <Input placeholder="例如: main 或 master" />
+          </Form.Item>
+          <Form.Item name="file_path" label="YAML 文件路径" rules={[{ required: true, message: '请输入 YAML 文件相对路径' }]}>
+            <Input placeholder="例如: manifests/deployment.yaml" />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      {/* 发布计划模板新建 / 编辑 Modal (预置标准 4 阶段骨架) */}
+      <Modal
+        title={editingPlanTplId ? '编辑发布计划模板' : '新建发布计划模板'}
+        open={planTplEditOpen}
+        onOk={handleSavePlanTemplate}
+        onCancel={() => setPlanTplEditOpen(false)}
+        confirmLoading={planTplSaving}
+        okText="保存模板"
+        cancelText="取消"
+        width={680}
+        destroyOnHidden
+      >
+        <Spin spinning={planTplLoading && planTplEditOpen}>
+          <Form form={planTplForm} layout="vertical" style={{ marginTop: 12 }}>
+            <Form.Item
+              name="template_name"
+              label="发布计划模板名称"
+              rules={[{ required: true, message: '请输入模板名称' }]}
+            >
+              <Input placeholder="例如: 标准微服务发布流程模板" disabled={Boolean(editingPlanTplId)} />
+            </Form.Item>
+
+            <Divider titlePlacement="left" style={{ margin: '8px 0 12px' }}>
+              <Space size={12}>
+                <Text strong style={{ fontSize: 13 }}>发布任务阶段</Text>
+                <Button
+                  type="link"
+                  size="small"
+                  style={{ padding: 0 }}
+                  onClick={() =>
+                    planTplForm.setFieldValue(
+                      'jobs',
+                      STANDARD_RELEASE_PLAN_PRESET_JOBS.map((j) => ({
+                        name: j.name,
+                        type: j.type,
+                        content: j.spec?.content || '',
+                      }))
+                    )
+                  }
+                >
+                  加载官方标准 4 阶段（中间件变更 / 服务变更 / 发布验证 / 回滚策略）
+                </Button>
+              </Space>
+            </Divider>
+
+            <Form.List name="jobs">
+              {(fields, { add, remove }) => (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {fields.map(({ key, name, ...restField }) => (
+                    <Row gutter={8} key={key} align="middle">
+                      <Col span={7}>
+                        <Form.Item
+                          {...restField}
+                          name={[name, 'name']}
+                          rules={[{ required: true, message: '阶段名称' }]}
+                          style={{ marginBottom: 0 }}
+                        >
+                          <Input placeholder="阶段名称" />
+                        </Form.Item>
+                      </Col>
+                      <Col span={6}>
+                        <Form.Item
+                          {...restField}
+                          name={[name, 'type']}
+                          initialValue="text"
+                          style={{ marginBottom: 0 }}
+                        >
+                          <Select
+                            options={[
+                              { label: '文本检查项 (text)', value: 'text' },
+                              { label: '工作流变更 (workflow)', value: 'workflow' },
+                            ]}
+                          />
+                        </Form.Item>
+                      </Col>
+                      <Col span={9}>
+                        <Form.Item {...restField} name={[name, 'content']} style={{ marginBottom: 0 }}>
+                          <Input placeholder="阶段说明或预置内容" />
+                        </Form.Item>
+                      </Col>
+                      <Col span={2}>
+                        <Button type="text" danger icon={<DeleteOutlined />} onClick={() => remove(name)} />
+                      </Col>
+                    </Row>
+                  ))}
+                  <Button
+                    type="dashed"
+                    size="small"
+                    icon={<PlusOutlined />}
+                    onClick={() => add({ name: '', type: 'text', content: '' })}
+                  >
+                    添加发布阶段
+                  </Button>
+                </div>
+              )}
+            </Form.List>
+          </Form>
+        </Spin>
+      </Modal>
     </div>
   );
 };

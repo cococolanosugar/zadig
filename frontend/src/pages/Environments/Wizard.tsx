@@ -26,13 +26,26 @@ import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
 } from '@ant-design/icons';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import http from '../../api/client';
 import environmentApi, { AvailableNamespace } from '../../api/environment';
 import { feedback } from '../../utils/feedback';
 import { useProjectStore } from '../../stores/project';
 
 const { Title, Text, Paragraph } = Typography;
+
+const SAE_REGIONS = [
+  { id: 'cn-beijing', name: '华北2（北京）' },
+  { id: 'cn-zhangjiakou', name: '华北3（张家口）' },
+  { id: 'cn-hangzhou', name: '华东1（杭州）' },
+  { id: 'cn-shanghai', name: '华东2（上海）' },
+  { id: 'cn-shenzhen', name: '华南1（深圳）' },
+  { id: 'cn-guangzhou', name: '华南3（广州）' },
+  { id: 'cn-chengdu', name: '西南1（成都）' },
+  { id: 'ap-southeast-1', name: '新加坡' },
+  { id: 'cn-hongkong', name: '中国香港' },
+  { id: 'us-west-1', name: '美国（硅谷）' },
+];
 
 interface ClusterItem {
   id: string;
@@ -64,7 +77,38 @@ export const EnvironmentWizardPage: React.FC = () => {
   const [availableNamespaces, setAvailableNamespaces] = useState<AvailableNamespace[]>([]);
   const [loadingNamespaces, setLoadingNamespaces] = useState<boolean>(false);
 
+  // SAE Serverless 支持
+  const location = useLocation();
+  const isSae = location.pathname.includes('/sae') || location.search.includes('type=sae');
+  const [saeRegionId, setSaeRegionId] = useState<string>('cn-beijing');
+  const [saeNamespaces, setSaeNamespaces] = useState<Array<{ namespace_id: string; namespace_name: string }>>([]);
+  const [loadingSaeNamespaces, setLoadingSaeNamespaces] = useState<boolean>(false);
+
   const [form] = Form.useForm();
+
+  const fetchSaeNamespaces = useCallback(async (regionId: string) => {
+    if (!projectName || !regionId) return;
+    setLoadingSaeNamespaces(true);
+    try {
+      const res = await environmentApi.getSaeNamespaces(projectName, regionId);
+      const list = Array.isArray(res) ? res : [];
+      setSaeNamespaces(list);
+      if (list.length > 0 && !form.getFieldValue('namespace_id')) {
+        form.setFieldsValue({ namespace_id: list[0].namespace_id });
+      }
+    } catch {
+      setSaeNamespaces([]);
+    } finally {
+      setLoadingSaeNamespaces(false);
+    }
+  }, [projectName, form]);
+
+  useEffect(() => {
+    if (isSae) {
+      form.setFieldsValue({ region_id: saeRegionId });
+      fetchSaeNamespaces(saeRegionId);
+    }
+  }, [isSae, saeRegionId, fetchSaeNamespaces, form]);
 
   const fetchNamespaces = useCallback(async (clusterId: string) => {
     if (!clusterId) {
@@ -150,7 +194,9 @@ export const EnvironmentWizardPage: React.FC = () => {
   const handleNext = async () => {
     try {
       if (currentStep === 0) {
-        if (envType === 'pm') {
+        if (isSae) {
+          await form.validateFields(['env_name', 'region_id', 'namespace_id']);
+        } else if (envType === 'pm') {
           await form.validateFields(['env_name', 'alias']);
         } else {
           await form.validateFields(['env_name', 'cluster_id', 'namespace']);
@@ -174,6 +220,24 @@ export const EnvironmentWizardPage: React.FC = () => {
     try {
       const values = await form.validateFields();
       setSubmitting(true);
+
+      if (isSae) {
+        const selectedNs = saeNamespaces.find((n) => n.namespace_id === values.namespace_id);
+        const isProd = Boolean(values.production) || location.pathname.includes('/production');
+        const saePayload = {
+          project_name: projectName,
+          production: isProd,
+          env_name: values.env_name,
+          region_id: values.region_id,
+          namespace_id: values.namespace_id,
+          namespace_name: selectedNs?.namespace_name || values.namespace_id,
+          applications: [],
+        };
+        await environmentApi.createSaeEnv(projectName, values.env_name, saePayload);
+        feedback.message.success(`SAE 弹性微服务环境 [${values.env_name}] 创建成功！`);
+        navigate(`/v1/projects/detail/${projectName}/envs${isProd ? '?envType=prod' : ''}`);
+        return;
+      }
 
       // 主机 (PM/VM) 环境采用 /init/type/vm 端点；容器环境 (K8s/Helm) 采用 /environments?type= 端点
       if (envType === 'pm') {
@@ -315,7 +379,49 @@ export const EnvironmentWizardPage: React.FC = () => {
                 <Input placeholder="例如: 日常研发联调环境" />
               </Form.Item>
 
-              {envType === 'pm' && (
+              {isSae ? (
+                <>
+                  <Alert
+                    type="info"
+                    showIcon
+                    title="阿里云 SAE Serverless 弹性微服务环境"
+                    description="该环境基于阿里云 Serverless 应用引擎 (SAE) 构建，请选择目标云地域及已开通的应用命名空间。"
+                    style={{ marginBottom: 16 }}
+                  />
+                  <Form.Item
+                    name="region_id"
+                    label="SAE 地域 (Region)"
+                    rules={[{ required: true, message: '请选择 SAE 地域' }]}
+                  >
+                    <Select
+                      placeholder="请选择地域"
+                      options={SAE_REGIONS.map((r) => ({
+                        value: r.id,
+                        label: `${r.name} (${r.id})`,
+                      }))}
+                      onChange={(val) => {
+                        setSaeRegionId(val);
+                        fetchSaeNamespaces(val);
+                      }}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name="namespace_id"
+                    label="SAE 命名空间 (Namespace)"
+                    rules={[{ required: true, message: '请选择 SAE 命名空间' }]}
+                    extra="系统将自动从阿里云 SAE 拉取对应地域开通的应用命名空间"
+                  >
+                    <Select
+                      placeholder="请选择命名空间"
+                      loading={loadingSaeNamespaces}
+                      options={saeNamespaces.map((ns) => ({
+                        value: ns.namespace_id,
+                        label: `${ns.namespace_name} (${ns.namespace_id})`,
+                      }))}
+                    />
+                  </Form.Item>
+                </>
+              ) : envType === 'pm' ? (
                 <Alert
                   type="info"
                   showIcon
@@ -323,9 +429,7 @@ export const EnvironmentWizardPage: React.FC = () => {
                   description="当前项目为物理机/虚拟机架构。创建主机环境时将与主机探活服务直接关联，无需选择或分配 Kubernetes 集群和命名空间。"
                   style={{ marginBottom: 16 }}
                 />
-              )}
-
-              {envType !== 'pm' && (
+              ) : (
                 <>
                   <Form.Item
                     name="cluster_id"
@@ -424,9 +528,19 @@ export const EnvironmentWizardPage: React.FC = () => {
                   选择需部署的服务组件 ({selectedServices.length}/{availableServices.length})
                 </Text>
                 <Paragraph type="secondary" style={{ fontSize: 13, marginTop: 4 }}>
-                  环境初始化时将自动同步勾选服务的 K8s YAML 配置并在集群中调度 Pod 工作负载。
+                  环境初始化时将自动同步勾选服务的配置并在环境资源中调度。
                 </Paragraph>
               </div>
+
+              {isSae && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="SAE 弹性微服务纳管说明"
+                  description="SAE 环境创建完成后，可在环境详情页中关联或同步已有 SAE 实例，并使用 SAE 变更单进行版本发布调度。"
+                  style={{ marginBottom: 16 }}
+                />
+              )}
 
               {availableServices.length === 0 ? (
                 <Empty

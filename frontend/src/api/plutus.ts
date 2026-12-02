@@ -428,13 +428,16 @@ export const plutusApi = {
 
   /**
    * 客户许可证离线文件下载
-   * GET /api/plutus/license/download?customerId=
+   * GET /api/plutus/license/download?productName=&customerName=
    */
-  async downloadCustomerLicense(customerId: string): Promise<Blob> {
-    return http.get<Blob>(`/api/plutus/license/download?customerId=${encodeURIComponent(customerId)}`, {
-      responseType: 'blob',
-      skipErrorHandler: true,
-    });
+  async downloadCustomerLicense(productName: string, customerName: string): Promise<Blob> {
+    return http.get<Blob>(
+      `/api/plutus/license/download?productName=${encodeURIComponent(productName)}&customerName=${encodeURIComponent(customerName)}`,
+      {
+        responseType: 'blob',
+        skipErrorHandler: true,
+      }
+    );
   },
 
   /**

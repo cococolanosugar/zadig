@@ -315,6 +315,7 @@ export interface DBInstanceItem {
   host: string;
   port?: string;
   username?: string;
+  database?: string;
   update_by?: string;
   created_at?: number;
   updated_at?: number;
@@ -424,6 +425,15 @@ export const settingsApi = {
   async checkClusterShareStorageEnabled(clusterId: string): Promise<boolean> {
     const res = await http.get<boolean>(`/api/aslan/workflow/v4/sharestorage?id=${clusterId}`);
     return Boolean(res);
+  },
+
+  /**
+   * 获取集群 IRSA 配置 (IAM Roles for Service Accounts)
+   * GET /api/aslan/cluster/clusters/irsa?id=
+   */
+  async getClusterIRSA(clusterId: string): Promise<{ enable?: boolean; role_arn?: string; service_account?: string; namespace?: string }> {
+    const res = await http.get<any>(`/api/aslan/cluster/clusters/irsa?id=${encodeURIComponent(clusterId)}`, { skipErrorHandler: true });
+    return res || {};
   },
 
   // --- Code Hosts ---
@@ -839,6 +849,15 @@ export const settingsApi = {
     return http.get(`/api/aslan/system/helm/${encodeURIComponent(repoName)}/index`);
   },
 
+  /**
+   * 获取项目关联的 Helm 仓库
+   * GET /api/aslan/system/helm/project?projectName=
+   */
+  async getHelmRepoByProject(projectName: string): Promise<HelmRepoItem[]> {
+    const res = await http.get<HelmRepoItem[]>(`/api/aslan/system/helm/project?projectName=${encodeURIComponent(projectName)}`, { skipErrorHandler: true });
+    return Array.isArray(res) ? res : [];
+  },
+
   // --- DB Instances ---
   // P1-E1: HTTP 故障异常上抛
   async getDBInstances(): Promise<DBInstanceItem[]> {
@@ -864,6 +883,16 @@ export const settingsApi = {
 
   async deleteDBInstance(id: string): Promise<unknown> {
     return http.delete(`/api/aslan/system/dbinstance/${id}`);
+  },
+
+  async getDBInstancesByProject(projectName?: string): Promise<DBInstanceItem[]> {
+    const q = projectName ? `?projectName=${encodeURIComponent(projectName)}` : '';
+    const res = await http.get<DBInstanceItem[]>(`/api/aslan/system/dbinstance/project${q}`, { skipErrorHandler: true });
+    return Array.isArray(res) ? res : [];
+  },
+
+  async validateSQL(payload: { sql: string; db_instance_id?: string; database?: string }): Promise<any> {
+    return http.post('/api/aslan/workflow/v4/sql/validate', payload);
   },
 
   // --- System Proxy ---
@@ -983,6 +1012,46 @@ export const settingsApi = {
     return Array.isArray(res) ? res : [];
   },
 
+  async getConfigurationsByType(type: string, encryptedKey?: string): Promise<ConfigurationManagementItem[]> {
+    const q = new URLSearchParams();
+    if (type) q.set('type', type);
+    if (encryptedKey) q.set('encryptedKey', encryptedKey);
+    const res = await http.get<ConfigurationManagementItem[]>(`/api/aslan/system/configuration?${q.toString()}`, { skipErrorHandler: true });
+    return Array.isArray(res) ? res : [];
+  },
+
+  async getNacosConfigs(id: string, projectName: string, format?: string): Promise<any[]> {
+    const q = new URLSearchParams({ projectName });
+    if (format) q.set('format', format);
+    const res = await http.get<any[]>(`/api/aslan/system/configuration/nacos/${encodeURIComponent(id)}/config?${q.toString()}`, { skipErrorHandler: true });
+    return Array.isArray(res) ? res : [];
+  },
+
+  async getNacosConfigDetail(id: string, namespace: string, group: string, dataId: string, projectName: string): Promise<any> {
+    return http.get<any>(
+      `/api/aslan/system/configuration/nacos/${encodeURIComponent(id)}/namespace/${encodeURIComponent(namespace)}/group/${encodeURIComponent(group)}/data/${encodeURIComponent(dataId)}?projectName=${encodeURIComponent(projectName)}`,
+      { skipErrorHandler: true }
+    );
+  },
+
+  async getApolloApps(id: string, projectName: string): Promise<Array<{ app_id: string; app_name: string }>> {
+    const res = await http.get<any[]>(`/api/aslan/system/configuration/apollo/${encodeURIComponent(id)}/app?projectName=${encodeURIComponent(projectName)}`, { skipErrorHandler: true });
+    return Array.isArray(res) ? res : [];
+  },
+
+  async getApolloEnvAndClusters(id: string, appId: string, projectName: string): Promise<any[]> {
+    const res = await http.get<any[]>(`/api/aslan/system/configuration/apollo/${encodeURIComponent(id)}/${encodeURIComponent(appId)}/env?projectName=${encodeURIComponent(projectName)}`, { skipErrorHandler: true });
+    return Array.isArray(res) ? res : [];
+  },
+
+  async getApolloNamespaces(id: string, appId: string, env: string, cluster: string, projectName: string): Promise<any[]> {
+    const res = await http.get<any[]>(
+      `/api/aslan/system/configuration/apollo/${encodeURIComponent(id)}/${encodeURIComponent(appId)}/${encodeURIComponent(env)}/${encodeURIComponent(cluster)}/namespace?projectName=${encodeURIComponent(projectName)}`,
+      { skipErrorHandler: true }
+    );
+    return Array.isArray(res) ? res : [];
+  },
+
   // --- Jenkins Dynamic Job and Args ---
   // P1-E1: HTTP 故障异常上抛
   async getJenkinsJobNames(jenkinsId: string): Promise<string[]> {
@@ -1058,6 +1127,15 @@ export const settingsApi = {
   // P1-E1: HTTP 故障异常上抛（当前无调用方；登录页接入时需自带 try/catch 呈现"未配置默认账号"态）
   async getDefaultLogin(): Promise<any> {
     return http.get('/api/aslan/system/login/default', { skipErrorHandler: true });
+  },
+
+  /** 设置或取消默认账号系统 (POST /api/aslan/system/login/default, default_login: connectorId | 'local') */
+  async setDefaultLogin(defaultLogin: string): Promise<unknown> {
+    return http.post(
+      '/api/aslan/system/login/default',
+      { default_login: defaultLogin },
+      { skipErrorHandler: true }
+    );
   },
 
   // P1-E1: HTTP 故障异常上抛

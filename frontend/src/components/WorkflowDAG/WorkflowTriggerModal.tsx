@@ -24,6 +24,8 @@ import {
   CloudServerOutlined,
   TagOutlined,
   BugOutlined,
+  EyeOutlined,
+  DeploymentUnitOutlined,
 } from '@ant-design/icons';
 import {
   workflowApi,
@@ -33,9 +35,11 @@ import {
   type WorkflowJob,
 } from '../../api/workflow';
 import { serviceApi } from '../../api/service';
+import { bluekingApi } from '../../api/blueking';
 import { feedback } from '../../utils/feedback';
 import { useNavigate } from 'react-router-dom';
 import ChunkUploader, { type ChunkUploaderValue } from '../common/ChunkUploader';
+import BlueKingHostSelectorModal, { type BlueKingSelectedTarget } from './BlueKingHostSelectorModal';
 
 const { Text, Title } = Typography;
 
@@ -85,6 +89,39 @@ interface DeployEditState {
   envOptions: DeployEnvOption[];
   serviceOptions: string[];
   selectedServices: string[];
+}
+
+interface BlueKingEditState {
+  jobName: string;
+  toolId: string;
+  businessId: string;
+  jobTemplateId: string;
+  planName?: string;
+  target: BlueKingSelectedTarget;
+}
+
+interface MseEditState {
+  jobName: string;
+  jobType: 'mse-gray-release' | 'mse-gray-offline';
+  envName: string;
+  baseEnvName: string;
+  grayTag: string;
+  lastGrayTag: string;
+  availableTags: string[];
+  offlineServices: string[];
+  grayServices: Array<Record<string, unknown>>;
+  previewYaml: string;
+  loadingTags: boolean;
+  renderingYaml: boolean;
+}
+
+interface ApprovalTicketItem {
+  id: string;
+  approval_id?: string;
+  content?: string;
+  execution_window_start?: number;
+  execution_window_end?: number;
+  disabled?: boolean;
 }
 
 const DEPLOY_JOB_TYPES = new Set([
@@ -180,6 +217,12 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
   const [dynamicLoading, setDynamicLoading] = useState<Record<string, boolean>>({});
   const [repoEdits, setRepoEdits] = useState<RepoEditState[]>([]);
   const [deployEdits, setDeployEdits] = useState<DeployEditState[]>([]);
+  const [bluekingEdits, setBluekingEdits] = useState<BlueKingEditState[]>([]);
+  const [bkSelectorJobName, setBkSelectorJobName] = useState<string | null>(null);
+  const [mseEdits, setMseEdits] = useState<MseEditState[]>([]);
+  const [approvalWarning, setApprovalWarning] = useState<string | null>(null);
+  const [approvalTickets, setApprovalTickets] = useState<ApprovalTicketItem[]>([]);
+  const [loadingTickets, setLoadingTickets] = useState(false);
   const [branchOptions, setBranchOptions] = useState<Record<string, string[]>>({});
   const [tagOptions, setTagOptions] = useState<Record<string, string[]>>({});
   const [refLoading, setRefLoading] = useState<Record<string, boolean>>({});
@@ -189,63 +232,144 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
   const [resetCache, setResetCache] = useState(false);
   const navigate = useNavigate();
 
-  const hydrateRuntimeEdits = useCallback((stages: WorkflowStage[] | undefined) => {
-    const repos: RepoEditState[] = [];
-    const deploys: DeployEditState[] = [];
-    (stages || []).forEach((stage) => {
-      (stage.jobs || []).forEach((job: WorkflowJob) => {
-        const spec = (job.spec || {}) as Record<string, unknown>;
-        if (job.type === 'zadig-build') {
-          const builds = (spec.service_and_builds ||
-            spec.default_service_and_builds ||
-            []) as ServiceAndBuildItem[];
-          builds.forEach((svc) => {
-            (svc.repos || []).forEach((repo, repoIndex) => {
-              if (repo.hidden || repo.use_default) return;
-              const key = `${job.name}::${serviceKeyOf(svc)}::${repoIndex}`;
-              const hasTag = !!repo.tag;
-              const hasCommit = !!repo.enable_commit || !!repo.commit_id;
-              repos.push({
-                key,
-                jobName: job.name,
-                serviceName: svc.service_name || '',
-                serviceModule: svc.service_module || '',
-                repoIndex,
-                codehostId: Number(repo.codehost_id || 0),
-                repoOwner: String(repo.repo_owner || repo.repo_namespace || ''),
-                repoName: String(repo.repo_name || ''),
-                mode: hasCommit ? 'commit' : hasTag ? 'tag' : 'branch',
-                branch: String(repo.branch || ''),
-                tag: String(repo.tag || ''),
-                commitId: String(repo.commit_id || ''),
+  const hydrateRuntimeEdits = useCallback(
+    (stages: WorkflowStage[] | undefined, effProjectName: string) => {
+      const repos: RepoEditState[] = [];
+      const deploys: DeployEditState[] = [];
+      const bkList: BlueKingEditState[] = [];
+      const mseList: MseEditState[] = [];
+
+      (stages || []).forEach((stage) => {
+        (stage.jobs || []).forEach((job: WorkflowJob) => {
+          const spec = (job.spec || {}) as Record<string, unknown>;
+          if (job.type === 'zadig-build') {
+            const builds = (spec.service_and_builds ||
+              spec.default_service_and_builds ||
+              []) as ServiceAndBuildItem[];
+            builds.forEach((svc) => {
+              (svc.repos || []).forEach((repo, repoIndex) => {
+                if (repo.hidden || repo.use_default) return;
+                const key = `${job.name}::${serviceKeyOf(svc)}::${repoIndex}`;
+                const hasTag = !!repo.tag;
+                const hasCommit = !!repo.enable_commit || !!repo.commit_id;
+                repos.push({
+                  key,
+                  jobName: job.name,
+                  serviceName: svc.service_name || '',
+                  serviceModule: svc.service_module || '',
+                  repoIndex,
+                  codehostId: Number(repo.codehost_id || 0),
+                  repoOwner: String(repo.repo_owner || repo.repo_namespace || ''),
+                  repoName: String(repo.repo_name || ''),
+                  mode: hasCommit ? 'commit' : hasTag ? 'tag' : 'branch',
+                  branch: String(repo.branch || ''),
+                  tag: String(repo.tag || ''),
+                  commitId: String(repo.commit_id || ''),
+                });
               });
             });
-          });
-        }
-        if (DEPLOY_JOB_TYPES.has(String(job.type))) {
-          const envOptions = (Array.isArray(spec.env_options) ? spec.env_options : []) as DeployEnvOption[];
-          const currentEnv = String(spec.env || spec.env_name || envOptions[0]?.env || '');
-          const matched = envOptions.find((o) => o.env === currentEnv);
-          const serviceOptions = extractServiceNames(
-            matched?.services ||
-              (spec.services as DeployEnvOption['services']) ||
-              (spec.service_and_images as DeployEnvOption['services']) ||
-              []
-          );
-          deploys.push({
-            jobName: job.name,
-            jobType: String(job.type),
-            env: currentEnv,
-            envOptions,
-            serviceOptions,
-            selectedServices: serviceOptions.slice(),
-          });
+          }
+          if (DEPLOY_JOB_TYPES.has(String(job.type))) {
+            const envOptions = (Array.isArray(spec.env_options) ? spec.env_options : []) as DeployEnvOption[];
+            const currentEnv = String(spec.env || spec.env_name || envOptions[0]?.env || '');
+            const matched = envOptions.find((o) => o.env === currentEnv);
+            const serviceOptions = extractServiceNames(
+              matched?.services ||
+                (spec.services as DeployEnvOption['services']) ||
+                (spec.service_and_images as DeployEnvOption['services']) ||
+                []
+            );
+            deploys.push({
+              jobName: job.name,
+              jobType: String(job.type),
+              env: currentEnv,
+              envOptions,
+              serviceOptions,
+              selectedServices: serviceOptions.slice(),
+            });
+          }
+          if (job.type === 'blueking') {
+            const toolId = String(spec.tool_id || '');
+            const businessId = spec.business_id != null ? String(spec.business_id) : '';
+            const jobTemplateId = String(spec.job_template_id || spec.execution_plan_id || '');
+            const existingTarget = (spec.target_servers || spec.server || {}) as Partial<BlueKingSelectedTarget>;
+            bkList.push({
+              jobName: job.name,
+              toolId,
+              businessId,
+              jobTemplateId,
+              target: {
+                ip_list: Array.isArray(existingTarget.ip_list) ? existingTarget.ip_list : [],
+                topo_node_list: Array.isArray(existingTarget.topo_node_list) ? existingTarget.topo_node_list : [],
+              },
+            });
+          }
+          if (job.type === 'mse-gray-release' || job.type === 'mse-gray-offline') {
+            mseList.push({
+              jobName: job.name,
+              jobType: job.type as 'mse-gray-release' | 'mse-gray-offline',
+              envName: String(spec.env || spec.env_name || ''),
+              baseEnvName: String(spec.base_env || spec.base_env_name || ''),
+              grayTag: String(spec.gray_tag || ''),
+              lastGrayTag: String(spec.last_gray_tag || ''),
+              availableTags: [],
+              offlineServices: [],
+              grayServices: Array.isArray(spec.gray_services) ? (spec.gray_services as Array<Record<string, unknown>>) : [],
+              previewYaml: '',
+              loadingTags: false,
+              renderingYaml: false,
+            });
+          }
+        });
+      });
+
+      setRepoEdits(repos);
+      setDeployEdits(deploys);
+      setBluekingEdits(bkList);
+      setMseEdits(mseList);
+
+      // 异步补充蓝鲸执行方案详情与 MSE 灰度标签列表
+      bkList.forEach((bk) => {
+        if (bk.toolId && bk.businessId && bk.jobTemplateId) {
+          bluekingApi
+            .getExecutionPlanDetail(bk.toolId, bk.businessId, bk.jobTemplateId)
+            .then((detail: any) => {
+              const planName = detail?.name || detail?.plan_name;
+              if (planName) {
+                setBluekingEdits((prev) =>
+                  prev.map((item) => (item.jobName === bk.jobName ? { ...item, planName: String(planName) } : item))
+                );
+              }
+            })
+            .catch(() => {});
         }
       });
-    });
-    setRepoEdits(repos);
-    setDeployEdits(deploys);
-  }, []);
+
+      mseList.forEach((m) => {
+        if (m.jobType === 'mse-gray-offline' && m.envName && effProjectName) {
+          workflowApi
+            .getMseTagsInEnv(m.envName, effProjectName)
+            .then((tags) => {
+              setMseEdits((prev) =>
+                prev.map((item) => (item.jobName === m.jobName ? { ...item, availableTags: tags } : item))
+              );
+              if (m.grayTag) {
+                workflowApi
+                  .getMseOfflineResources(m.grayTag, m.envName, effProjectName)
+                  .then((svcs) => {
+                    setMseEdits((prev) =>
+                      prev.map((item) => (item.jobName === m.jobName ? { ...item, offlineServices: svcs } : item))
+                    );
+                  })
+                  .catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }
+      });
+    },
+    []
+  );
 
   const loadRepoRefs = useCallback(async (edit: RepoEditState) => {
     if (!edit.codehostId || !edit.repoOwner || !edit.repoName) return;
@@ -311,11 +435,26 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
       setDynamicLoading({});
       setRepoEdits([]);
       setDeployEdits([]);
+      setBluekingEdits([]);
+      setMseEdits([]);
+      setApprovalWarning(null);
+      setApprovalTickets([]);
       setBranchOptions({});
       setTagOptions({});
       setPresetError(null);
       setResetCache(false);
-      form.setFieldsValue({ remark: '' });
+      form.setFieldsValue({ remark: '', approval_ticket_id: undefined });
+      // 审批工作流前置检查（手机号/账号完整性提示）
+      workflowApi
+        .checkWorkflowApproval(workflowName)
+        .catch((err: unknown) => {
+          const code = (err as { response?: { data?: { code?: number } } })?.response?.data?.code;
+          if (code === 6941) {
+            setApprovalWarning('当前工作流含人工审批任务，检测到个人手机号未完善，请先在「个人中心」绑定手机号。');
+          } else if (code === 6940) {
+            setApprovalWarning('当前工作流含人工审批任务，请确认当前账户已在「个人中心」补全身份信息。');
+          }
+        });
       workflowApi
         .getWorkflowPreset(workflowName)
         .then((res) => {
@@ -324,7 +463,7 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
             setPreset(rawPreset);
             const pList = res.params || [];
             setParams(pList);
-            const initialValues: Record<string, unknown> = { remark: '' };
+            const initialValues: Record<string, unknown> = { remark: '', approval_ticket_id: undefined };
             pList.forEach((p) => {
               if (p.type === 'repo' && p.repo) {
                 initialValues[`${p.name}__mode`] = p.repo.tag
@@ -340,7 +479,28 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
               }
             });
             form.setFieldsValue(initialValues);
-            hydrateRuntimeEdits(res.stages);
+            const effProj = projectName || String(rawPreset.project || '');
+            hydrateRuntimeEdits(res.stages, effProj);
+
+            if (rawPreset.enable_approval_ticket) {
+              setLoadingTickets(true);
+              workflowApi
+                .getApprovalTickets('', effProj)
+                .then((list) => {
+                  const nowSec = Math.floor(Date.now() / 1000);
+                  const items = (Array.isArray(list) ? list : []).map((t: any) => {
+                    const start = Number(t.execution_window_start || 0);
+                    const end = Number(t.execution_window_end || 0);
+                    const outside =
+                      (start > 0 && nowSec < start) ||
+                      (end > 0 && nowSec > end);
+                    return { ...t, disabled: outside } as ApprovalTicketItem;
+                  });
+                  setApprovalTickets(items);
+                })
+                .catch(() => setApprovalTickets([]))
+                .finally(() => setLoadingTickets(false));
+            }
 
             pList.forEach((p) => {
               if (p.type === 'script') {
@@ -522,6 +682,30 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
           }
         }
 
+        if (job.type === 'blueking') {
+          const bkEdit = bluekingEdits.find((b) => b.jobName === job.name);
+          if (bkEdit) {
+            spec.target_servers = bkEdit.target;
+            spec.server = bkEdit.target;
+          }
+        }
+
+        if (job.type === 'mse-gray-release' || job.type === 'mse-gray-offline') {
+          const mseEdit = mseEdits.find((m) => m.jobName === job.name);
+          if (mseEdit) {
+            if (mseEdit.envName) {
+              spec.env = mseEdit.envName;
+              spec.env_name = mseEdit.envName;
+            }
+            if (mseEdit.grayTag) {
+              spec.gray_tag = mseEdit.grayTag;
+            }
+            if (mseEdit.offlineServices.length > 0 && job.type === 'mse-gray-offline') {
+              spec.offline_services = mseEdit.offlineServices;
+            }
+          }
+        }
+
         return { ...job, spec };
       }),
     }));
@@ -584,6 +768,7 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
         params: updatedParams,
         stages,
         remark: (values.remark as string) || '',
+        ...(values.approval_ticket_id ? { approval_ticket_id: values.approval_ticket_id } : {}),
         // V4 后端字段为 ignore_cache；reset_cache 兼容旧契约与规格命名
         ignore_cache: resetCache,
         reset_cache: resetCache,
@@ -674,7 +859,86 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
     }
   };
 
-  const hasRuntimeSections = repoEdits.length > 0 || deployEdits.length > 0;
+  const handleSearchTickets = async (query: string) => {
+    const effProj = projectName || String(preset?.project || '');
+    setLoadingTickets(true);
+    try {
+      const list = await workflowApi.getApprovalTickets(query, effProj);
+      const nowSec = Math.floor(Date.now() / 1000);
+      setApprovalTickets(
+        (Array.isArray(list) ? list : []).map((t: any) => {
+          const start = Number(t.execution_window_start || 0);
+          const end = Number(t.execution_window_end || 0);
+          return {
+            ...t,
+            disabled: (start > 0 && nowSec < start) || (end > 0 && nowSec > end),
+          } as ApprovalTicketItem;
+        })
+      );
+    } catch {
+      setApprovalTickets([]);
+    } finally {
+      setLoadingTickets(false);
+    }
+  };
+
+  const handleSelectMseTag = async (jobName: string, grayTag: string) => {
+    const mseEdit = mseEdits.find((m) => m.jobName === jobName);
+    const effProj = projectName || String(preset?.project || '');
+    setMseEdits((prev) =>
+      prev.map((m) => (m.jobName === jobName ? { ...m, grayTag, offlineServices: [] } : m))
+    );
+    if (mseEdit?.envName && grayTag && effProj) {
+      try {
+        const svcs = await workflowApi.getMseOfflineResources(grayTag, mseEdit.envName, effProj);
+        setMseEdits((prev) =>
+          prev.map((m) => (m.jobName === jobName ? { ...m, offlineServices: svcs } : m))
+        );
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleRenderMseYaml = async (jobName: string) => {
+    const mseEdit = mseEdits.find((m) => m.jobName === jobName);
+    if (!mseEdit) return;
+    const effProj = projectName || String(preset?.project || '');
+    const firstSvc = mseEdit.grayServices[0] || {};
+    setMseEdits((prev) =>
+      prev.map((m) => (m.jobName === jobName ? { ...m, renderingYaml: true } : m))
+    );
+    try {
+      const res = await workflowApi.renderMseServiceYaml(
+        {
+          last_gray_tag: mseEdit.lastGrayTag,
+          gray_tag: mseEdit.grayTag,
+          service_name: firstSvc.service_name || '',
+          replicas: firstSvc.replicas ?? 1,
+          yaml: firstSvc.yaml || '',
+          service_and_image: Array.isArray(firstSvc.service_and_image) ? firstSvc.service_and_image : [],
+          env_name: mseEdit.baseEnvName || mseEdit.envName,
+        },
+        effProj
+      );
+      setMseEdits((prev) =>
+        prev.map((m) =>
+          m.jobName === jobName ? { ...m, previewYaml: res?.yaml || '' } : m
+        )
+      );
+      feedback.message.success('MSE 灰度 YAML 渲染完成');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'MSE YAML 渲染失败';
+      feedback.message.error(msg);
+    } finally {
+      setMseEdits((prev) =>
+        prev.map((m) => (m.jobName === jobName ? { ...m, renderingYaml: false } : m))
+      );
+    }
+  };
+
+  const hasRuntimeSections =
+    repoEdits.length > 0 || deployEdits.length > 0 || bluekingEdits.length > 0 || mseEdits.length > 0;
   const canSubmit = !presetLoading && !!preset && !presetError?.isRegistry;
   const busy = loading || debugLoading;
 
@@ -768,6 +1032,36 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
         />
       ) : (
         <Form form={form} layout="vertical" style={{ marginTop: 8 }}>
+          {approvalWarning && (
+            <Alert
+              type="warning"
+              showIcon
+              title={approvalWarning}
+              style={{ marginBottom: 12 }}
+            />
+          )}
+          {Boolean(preset?.enable_approval_ticket) && (
+            <Form.Item
+              name="approval_ticket_id"
+              label="关联审批工单 (Pre-flight Ticket)"
+              rules={[{ required: true, message: '当前工作流开启了审批工单校验，请选择工单' }]}
+            >
+              <Select
+                showSearch={{
+                  filterOption: false,
+                  onSearch: (q) => void handleSearchTickets(q),
+                }}
+                allowClear
+                loading={loadingTickets}
+                placeholder="输入审批单号或关键字搜索"
+                options={approvalTickets.map((t) => ({
+                  value: t.id,
+                  label: `${t.approval_id || t.id}${t.content ? ` · ${t.content}` : ''}${t.disabled ? ' (不在可执行时间窗内)' : ''}`,
+                  disabled: t.disabled,
+                }))}
+              />
+            </Form.Item>
+          )}
           <Form.Item name="remark" label="执行备注">
             <Input.TextArea rows={2} placeholder="请输入执行备注" maxLength={500} showCount />
           </Form.Item>
@@ -975,6 +1269,154 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
             </>
           )}
 
+          {bluekingEdits.length > 0 && (
+            <>
+              <Divider style={{ margin: '16px 0' }} />
+              <Title level={5}>
+                <DeploymentUnitOutlined /> 蓝鲸作业目标主机 (静态 IP / 动态拓扑)
+              </Title>
+              <Space orientation="vertical" style={{ width: '100%' }} size={12}>
+                {bluekingEdits.map((bk) => (
+                  <Card
+                    key={bk.jobName}
+                    size="small"
+                    variant="outlined"
+                    title={
+                      <Space>
+                        <Text strong>{bk.jobName}</Text>
+                        {bk.planName && <Tag color="blue">{bk.planName}</Tag>}
+                      </Space>
+                    }
+                    extra={
+                      <Button
+                        size="small"
+                        type="primary"
+                        disabled={!bk.toolId || !bk.businessId}
+                        onClick={() => setBkSelectorJobName(bk.jobName)}
+                      >
+                        选择目标服务器
+                      </Button>
+                    }
+                  >
+                    <Space wrap>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        业务 ID: {bk.businessId || '-'} · 方案 ID: {bk.jobTemplateId || '-'}
+                      </Text>
+                      <Tag color="geekblue">静态 IP: {bk.target.ip_list.length} 台</Tag>
+                      <Tag color="cyan">动态拓扑节点: {bk.target.topo_node_list.length} 个</Tag>
+                    </Space>
+                  </Card>
+                ))}
+              </Space>
+            </>
+          )}
+
+          {mseEdits.length > 0 && (
+            <>
+              <Divider style={{ margin: '16px 0' }} />
+              <Title level={5}>
+                <CloudServerOutlined /> MSE 灰度发布 / 下线参数
+              </Title>
+              <Space orientation="vertical" style={{ width: '100%' }} size={12}>
+                {mseEdits.map((mse) => (
+                  <Card
+                    key={mse.jobName}
+                    size="small"
+                    variant="outlined"
+                    title={
+                      <Space>
+                        <Text strong>{mse.jobName}</Text>
+                        <Tag color="purple">{mse.jobType}</Tag>
+                      </Space>
+                    }
+                    extra={
+                      mse.jobType === 'mse-gray-release' ? (
+                        <Button
+                          size="small"
+                          icon={<EyeOutlined />}
+                          loading={mse.renderingYaml}
+                          onClick={() => void handleRenderMseYaml(mse.jobName)}
+                        >
+                          渲染预览 YAML
+                        </Button>
+                      ) : null
+                    }
+                  >
+                    <Space orientation="vertical" style={{ width: '100%' }} size={8}>
+                      <Text type="secondary" style={{ fontSize: 12 }}>
+                        目标环境: {mse.envName || '-'}
+                        {mse.baseEnvName ? ` · 基准环境: ${mse.baseEnvName}` : ''}
+                      </Text>
+                      {mse.jobType === 'mse-gray-offline' ? (
+                        <>
+                          <Form.Item label="选择要下线的灰度 Tag" style={{ marginBottom: 6 }}>
+                            {mse.availableTags.length > 0 ? (
+                              <Select
+                                value={mse.grayTag || undefined}
+                                placeholder="选择环境内已发布灰度 Tag"
+                                options={mse.availableTags.map((t) => ({ label: t, value: t }))}
+                                onChange={(val) => void handleSelectMseTag(mse.jobName, val)}
+                              />
+                            ) : (
+                              <Input
+                                value={mse.grayTag}
+                                placeholder="输入灰度 Tag"
+                                onChange={(e) => void handleSelectMseTag(mse.jobName, e.target.value)}
+                              />
+                            )}
+                          </Form.Item>
+                          {mse.offlineServices.length > 0 && (
+                            <div>
+                              <Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 4 }}>
+                                将下线的灰度资源:
+                              </Text>
+                              <Space wrap size={[4, 4]}>
+                                {mse.offlineServices.map((s) => (
+                                  <Tag key={s} color="orange">{s}</Tag>
+                                ))}
+                              </Space>
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Form.Item label="灰度标识 (Gray Tag)" style={{ marginBottom: 6 }}>
+                            <Input
+                              value={mse.grayTag}
+                              placeholder="例如: gray-v1"
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setMseEdits((prev) =>
+                                  prev.map((m) => (m.jobName === mse.jobName ? { ...m, grayTag: val } : m))
+                                );
+                              }}
+                            />
+                          </Form.Item>
+                          {mse.previewYaml && (
+                            <pre
+                              style={{
+                                background: '#0f172a',
+                                color: '#e2e8f0',
+                                padding: 12,
+                                borderRadius: 6,
+                                fontSize: 12,
+                                maxHeight: 220,
+                                overflow: 'auto',
+                                margin: 0,
+                              }}
+                            >
+                              {mse.previewYaml}
+                            </pre>
+                          )}
+                        </>
+                      )}
+                    </Space>
+                  </Card>
+                ))}
+              </Space>
+            </>
+          )}
+
           {params.length === 0 && !hasRuntimeSections && (
             <div style={{ padding: '24px 0', textAlign: 'center' }}>
               <Empty
@@ -985,6 +1427,27 @@ export const WorkflowTriggerModal: React.FC<WorkflowTriggerModalProps> = ({
           )}
         </Form>
       )}
+      {(() => {
+        const currentBk = bluekingEdits.find((b) => b.jobName === bkSelectorJobName);
+        if (!currentBk) return null;
+        return (
+          <BlueKingHostSelectorModal
+            open={!!bkSelectorJobName}
+            toolId={currentBk.toolId}
+            businessId={currentBk.businessId}
+            initialSelection={currentBk.target}
+            onCancel={() => setBkSelectorJobName(null)}
+            onConfirm={(target) => {
+              setBluekingEdits((prev) =>
+                prev.map((item) =>
+                  item.jobName === currentBk.jobName ? { ...item, target } : item
+                )
+              );
+              setBkSelectorJobName(null);
+            }}
+          />
+        );
+      })()}
     </Modal>
   );
 };

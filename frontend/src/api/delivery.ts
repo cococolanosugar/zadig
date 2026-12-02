@@ -190,6 +190,18 @@ export const deliveryApi = {
   async getDeliveryArtifactDetail(id: string): Promise<any> {
     return http.get(`/api/aslan/delivery/artifacts/${encodeURIComponent(id)}`);
   },
+
+  /** 添加交付物评论/活动记录 (POST /api/aslan/delivery/artifacts/:id/activities) */
+  async addArtifactActivities(
+    id: string,
+    payload: { type: string; content: string; created_by?: string }
+  ): Promise<unknown> {
+    return http.post(
+      `/api/aslan/delivery/artifacts/${encodeURIComponent(id)}/activities`,
+      payload,
+      { skipErrorHandler: true }
+    );
+  },
 };
 
 export default deliveryApi;

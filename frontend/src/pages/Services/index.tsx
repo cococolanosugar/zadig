@@ -39,6 +39,7 @@ import {
   DeleteOutlined,
   MoreOutlined,
   TagsOutlined,
+  OrderedListOutlined,
 } from '@ant-design/icons';
 import { useParams, useLocation, useNavigate } from 'react-router-dom';
 import { useProjectStore } from '../../stores/project';
@@ -56,6 +57,7 @@ import PmServiceModal from './PmServiceModal';
 import ImportFromKubeWorkloadsModal from './ImportFromKubeWorkloadsModal';
 import { WorkspaceBrowserDrawer } from '../../components/Workspace/WorkspaceBrowserDrawer';
 import { CollaborationAwarenessBar } from './CollaborationAwarenessBar';
+import ServiceOrchestrationDrawer from './ServiceOrchestrationDrawer';
 
 const { Title, Text } = Typography;
 
@@ -118,6 +120,9 @@ export const ServicesPage: React.FC = () => {
 
   // 工作空间代码库浏览器抽屉
   const [workspaceDrawerOpen, setWorkspaceDrawerOpen] = useState(false);
+
+  // 服务启动顺序编排抽屉
+  const [orchestrationDrawerOpen, setOrchestrationDrawerOpen] = useState(false);
 
   // 协同编辑：仅保留远端 YAML 同步，移除未与后端通信的假独占锁
   const [syncingRemote, setSyncingRemote] = useState<boolean>(false);
@@ -706,6 +711,13 @@ spec:
                 Helm 服务
               </Button>
               <Button
+                icon={<OrderedListOutlined />}
+                disabled={!activeProject || services.length === 0}
+                onClick={() => setOrchestrationDrawerOpen(true)}
+              >
+                启动顺序
+              </Button>
+              <Button
                 icon={<CodeOutlined />}
                 onClick={() => setWorkspaceDrawerOpen(true)}
               >
@@ -1250,6 +1262,16 @@ spec:
         defaultCodeHostId={(serviceDetail as any)?.codehost_id}
         defaultRepo={(serviceDetail as any)?.repo_name || ''}
         defaultBranch={(serviceDetail as any)?.branch_name || 'master'}
+      />
+
+      {/* Service Startup Orchestration Drawer */}
+      <ServiceOrchestrationDrawer
+        open={orchestrationDrawerOpen}
+        projectName={activeProject || ''}
+        isProduction={isProduction}
+        serviceNames={services.map((s) => s.service_name)}
+        onClose={() => setOrchestrationDrawerOpen(false)}
+        onSaved={loadServices}
       />
     </div>
   );
